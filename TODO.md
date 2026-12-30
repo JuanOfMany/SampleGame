@@ -17,7 +17,7 @@
 - [x] Run `node tests/run-tests.js` and check off Milestone 2.
 
 ## Milestone 3: Intuitive Sticker Click-and-Drag & Keyboard Controls
-- [ ] Implement exact 2D point-in-polygon hit testing against rendered sticker quads on `mousedown`.
+- [x] Implement exact 2D point-in-polygon hit testing against rendered sticker quads on `mousedown`.
 - [ ] Implement 2D-to-3D drag axis resolution in `src/cube-math.js` (`resolveDragToMove(cubiePos, normal, screenTangentU, screenTangentV, dragDx, dragDy)`): maps the user's screen drag vector onto the two perpendicular face tangents to trigger the exact expected slice turn (`U, D, L, R, F, B, M, E, S` and primes).
 - [ ] Add move queueing so fast consecutive drags or keyboard shortcuts (`U, D, L, R, F, B` + `Shift` for prime, `Z` for Undo) execute cleanly without dropping inputs.
 - [ ] Add unit tests in `tests/run-tests.js` testing `resolveDragToMove` across multiple camera angles and sticker normals.

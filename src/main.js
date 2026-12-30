@@ -100,27 +100,83 @@
       pump();
     }
 
-    // ---- Camera orbit and zoom (AGENTS.md section 3) ----
-    // Left-drag on the background or right-drag anywhere orbits the camera;
-    // the mouse wheel zooms by scaling the camera distance. (Milestone 3 will
-    // route left-drags that start on a sticker to slice turning instead.)
+    // ---- Mouse controls (AGENTS.md section 3) ----
+    // A left-drag that starts on a sticker turns that slice (the drag is
+    // resolved into a move once it passes the 12px threshold). A left-drag on
+    // the background, or a right-drag anywhere, orbits the camera. The mouse
+    // wheel zooms by scaling the camera distance.
 
     const ORBIT_SPEED = 0.006; // radians of yaw/pitch per CSS pixel of drag
     const ZOOM_STEP = 1.1;     // multiplicative distance change per wheel notch
+    const DRAG_THRESHOLD = 12; // px of movement before a sticker drag turns
 
-    let drag = null; // { button, x, y } while a mouse button is held
+    // drag is null, or { mode: "sticker" | "orbit", button, x, y, hit }.
+    let drag = null;
 
     function clamp(v, lo, hi) {
       return Math.max(lo, Math.min(hi, v));
     }
 
+    // Canvas-relative CSS-pixel coordinates of a mouse event. Hit testing
+    // works in CSS pixels, not device pixels (AGENTS.md section 3).
+    function canvasPoint(e) {
+      const rect = canvas.getBoundingClientRect();
+      return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    }
+
+    // The sticker under a mouse event, or null for the background.
+    function stickerAt(e) {
+      const pt = canvasPoint(e);
+      return app.renderer.hitTestSticker(
+        state.cube,
+        state.camera,
+        state.width,
+        state.height,
+        pt.x,
+        pt.y,
+        state.activeTurn
+      );
+    }
+
+    function sameHit(a, b) {
+      if (a === null || b === null) return a === b;
+      return (
+        a.cubie === b.cubie &&
+        a.normal.x === b.normal.x &&
+        a.normal.y === b.normal.y &&
+        a.normal.z === b.normal.z
+      );
+    }
+
     function onMouseDown(e) {
-      drag = { button: e.button, x: e.clientX, y: e.clientY };
       e.preventDefault();
+      if (e.button === 0) {
+        const hit = stickerAt(e);
+        if (hit) {
+          drag = { mode: "sticker", button: 0, x: e.clientX, y: e.clientY, hit };
+          return;
+        }
+      }
+      drag = { mode: "orbit", button: e.button, x: e.clientX, y: e.clientY };
+    }
+
+    function updateHover(e) {
+      const hit = stickerAt(e);
+      if (sameHit(state.hover, hit)) return;
+      state.hover = hit;
+      draw();
     }
 
     function onMouseMove(e) {
-      if (!drag) return;
+      if (!drag) {
+        updateHover(e);
+        return;
+      }
+      if (drag.mode === "sticker") {
+        // The drag is resolved into a slice turn once it passes the threshold
+        // (resolveDragToMove, next TODO item).
+        return;
+      }
       if (drag.button !== 0 && drag.button !== 2) return;
       const dx = e.clientX - drag.x;
       const dy = e.clientY - drag.y;

@@ -14,6 +14,9 @@ const {
   depthOf,
   rotateAroundAxis,
   buildFaces,
+  pointInPolygon,
+  buildHitTargets,
+  hitTestSticker,
   fitCamera,
   faceBrightness,
   shadeColor,
@@ -786,7 +789,7 @@ function makeFakeCanvas(width, height) {
   const canvas = {
     width: 0,
     height: 0,
-    _rect: { width, height },
+    _rect: { left: 0, top: 0, width, height },
     _ctx: makeFakeCtx(),
     _listeners: {},
     getContext() {
@@ -839,7 +842,7 @@ test("main.start draws the solved cube on load and redraws on resize", () => {
   assert.strictEqual(canvas._ctx.clearRects, 1, "one clear on load");
 
   // Resize to a new CSS size: backing store and redraw follow.
-  canvas._rect = { width: 400, height: 400 };
+  canvas._rect = { left: 0, top: 0, width: 400, height: 400 };
   listeners.resize();
   assert.strictEqual(canvas.width, 800);
   assert.strictEqual(canvas.height, 800);
@@ -1112,7 +1115,8 @@ test("mousemove without a pressed button does not orbit", () => {
   const yaw0 = game.state.camera.yaw;
   const clears0 = canvas._ctx.clearRects;
 
-  win._listeners.mousemove(fakeMouseEvent(300, 300, 0));
+  // (50, 50) is well outside the cube's screen footprint: pure background.
+  win._listeners.mousemove(fakeMouseEvent(50, 50, 0));
   assert.strictEqual(game.state.camera.yaw, yaw0);
   assert.strictEqual(canvas._ctx.clearRects, clears0, "no redraw without a drag");
 });
@@ -1145,6 +1149,133 @@ test("wheel zooms the camera distance within the configured bounds", () => {
   assert.strictEqual(game.state.camera.distance, minDistance);
   for (let i = 0; i < 100; i++) canvas._listeners.wheel(fakeWheelEvent(100));
   assert.strictEqual(game.state.camera.distance, maxDistance);
+});
+
+// ---------- Sticker hit testing (renderer.js) ----------
+
+test("pointInPolygon detects inside and outside points", () => {
+  const square = [
+    { x: 0, y: 0 },
+    { x: 10, y: 0 },
+    { x: 10, y: 10 },
+    { x: 0, y: 10 },
+  ];
+  assert.ok(pointInPolygon({ x: 5, y: 5 }, square), "center is inside");
+  assert.ok(!pointInPolygon({ x: -1, y: 5 }, square), "left of the square");
+  assert.ok(!pointInPolygon({ x: 10, y: 10.5 }, square), "below the square");
+  assert.ok(!pointInPolygon({ x: 12, y: -3 }, square), "far corner");
+
+  // A triangle works too (ray casting is winding-agnostic).
+  const tri = [
+    { x: 0, y: 0 },
+    { x: 4, y: 0 },
+    { x: 0, y: 4 },
+  ];
+  assert.ok(pointInPolygon({ x: 1, y: 1 }, tri), "inside the triangle");
+  assert.ok(!pointInPolygon({ x: 3, y: 3 }, tri), "beyond the hypotenuse");
+});
+
+test("buildHitTargets lists one target per visible sticker, nearest first", () => {
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  const targets = buildHitTargets(cube, cam, 400, 400, null);
+  assert.strictEqual(targets.length, 27, "27 visible stickers at the default camera");
+  for (let i = 1; i < targets.length; i++) {
+    assert.ok(
+      targets[i - 1].depth >= targets[i].depth,
+      "targets are sorted nearest-first"
+    );
+  }
+  for (const t of targets) {
+    assert.strictEqual(t.polygon.length, 4, "each sticker is a quad");
+    assert.ok(t.cubie, "target carries its cubie");
+    assert.ok(t.normal, "target carries its face normal");
+  }
+});
+
+test("hitTestSticker finds the sticker under a polygon centroid", () => {
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  const targets = buildHitTargets(cube, cam, 400, 400, null);
+  for (const t of targets) {
+    // The vertex average of a convex quad lies inside it.
+    let cx = 0;
+    let cy = 0;
+    for (const p of t.polygon) {
+      cx += p.x;
+      cy += p.y;
+    }
+    cx /= t.polygon.length;
+    cy /= t.polygon.length;
+    const hit = hitTestSticker(cube, cam, 400, 400, cx, cy);
+    assert.ok(hit, "centroid of a visible sticker must hit");
+    assert.strictEqual(hit.cubie, t.cubie, "hits the right cubie");
+    assert.deepStrictEqual(hit.normal, t.normal, "hits the right face");
+  }
+  // Background points miss.
+  assert.strictEqual(hitTestSticker(cube, cam, 400, 400, 5, 5), null);
+  assert.strictEqual(hitTestSticker(cube, cam, 400, 400, 395, 395), null);
+});
+
+// ---------- Sticker drag vs orbit (main.js) ----------
+
+// A screen point guaranteed to sit on a visible sticker: the centroid of the
+// nearest hit target of the game's current state.
+function stickerPoint(game) {
+  const targets = buildHitTargets(
+    game.state.cube,
+    game.state.camera,
+    game.state.width,
+    game.state.height,
+    game.state.activeTurn
+  );
+  const t = targets[0];
+  let cx = 0;
+  let cy = 0;
+  for (const p of t.polygon) {
+    cx += p.x;
+    cy += p.y;
+  }
+  return { x: cx / t.polygon.length, y: cy / t.polygon.length, target: t };
+}
+
+test("mousedown on a sticker starts a sticker drag, not an orbit", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+  const yaw0 = game.state.camera.yaw;
+  const pitch0 = game.state.camera.pitch;
+  const pt = stickerPoint(game);
+
+  // Press on the sticker, then drag well past the 12px threshold.
+  canvas._listeners.mousedown(fakeMouseEvent(pt.x, pt.y, 0));
+  win._listeners.mousemove(fakeMouseEvent(pt.x + 80, pt.y + 40, 0));
+
+  assert.strictEqual(game.state.camera.yaw, yaw0, "sticker drag does not orbit yaw");
+  assert.strictEqual(
+    game.state.camera.pitch,
+    pitch0,
+    "sticker drag does not orbit pitch"
+  );
+});
+
+test("hover tracks the sticker under the cursor and clears on background", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+  const pt = stickerPoint(game);
+
+  assert.strictEqual(game.state.hover, null, "no hover initially");
+
+  // Move onto a sticker: hover is set and the scene redraws with the highlight.
+  const clears0 = canvas._ctx.clearRects;
+  win._listeners.mousemove(fakeMouseEvent(pt.x, pt.y, 0));
+  assert.ok(game.state.hover, "hover set on a sticker");
+  assert.strictEqual(game.state.hover.cubie, pt.target.cubie);
+  assert.deepStrictEqual(game.state.hover.normal, pt.target.normal);
+  assert.ok(canvas._ctx.clearRects > clears0, "hover change redraws");
+
+  // Move onto the background: hover clears and redraws again.
+  win._listeners.mousemove(fakeMouseEvent(50, 50, 0));
+  assert.strictEqual(game.state.hover, null, "hover clears on background");
 });
 
 // ---------- Summary ----------

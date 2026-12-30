@@ -243,6 +243,68 @@
     return faces;
   }
 
+  // ---- Sticker hit testing (AGENTS.md section 3) ----
+
+  // Ray-casting point-in-polygon test. `pt` and every `poly` entry are {x, y}
+  // pairs in the same coordinate space (CSS pixels for screen polygons).
+  function pointInPolygon(pt, poly) {
+    let inside = false;
+    const n = poly.length;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const xi = poly[i].x;
+      const yi = poly[i].y;
+      const xj = poly[j].x;
+      const yj = poly[j].y;
+      const intersects =
+        yi > pt.y !== yj > pt.y &&
+        pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi) + xi;
+      if (intersects) inside = !inside;
+    }
+    return inside;
+  }
+
+  // Screen-space polygons of every currently visible sticker, each paired with
+  // the cubie and face normal it belongs to. Polygons are in CSS pixels (the
+  // same space as mouse clientX/clientY minus the canvas rect). The list is
+  // sorted nearest-first so the first polygon containing a point is the
+  // topmost sticker under it.
+  function buildHitTargets(cube, camera, width, height, activeTurn) {
+    const cam = fitCamera(camera, width, height);
+    const faces = buildFaces(cube, cam, activeTurn);
+    const targets = [];
+    for (const f of faces) {
+      if (f.kind !== "sticker") continue;
+      const polygon = [];
+      let ok = true;
+      for (const c of f.corners) {
+        const s = projectPoint(c, cam, width, height);
+        if (!s) {
+          ok = false;
+          break;
+        }
+        polygon.push({ x: s.x, y: s.y });
+      }
+      if (!ok) continue;
+      targets.push({ cubie: f.cubie, normal: f.normal, polygon, depth: f.depth });
+    }
+    // Nearest first: a larger camera-space depth means closer to the camera.
+    targets.sort((a, b) => b.depth - a.depth);
+    return targets;
+  }
+
+  // Hit-test a screen point (CSS pixels relative to the canvas) against the
+  // rendered sticker quads. Returns { cubie, normal } of the topmost sticker
+  // under the point, or null when the point is on the background.
+  function hitTestSticker(cube, camera, width, height, x, y, activeTurn) {
+    const pt = { x, y };
+    for (const t of buildHitTargets(cube, camera, width, height, activeTurn)) {
+      if (pointInPolygon(pt, t.polygon)) {
+        return { cubie: t.cubie, normal: t.normal };
+      }
+    }
+    return null;
+  }
+
   // ---- Drawing (AGENTS.md section 4) ----
 
   function normalize3(v) {
@@ -401,6 +463,9 @@
     rotateAroundAxis,
     faceCorners,
     buildFaces,
+    pointInPolygon,
+    buildHitTargets,
+    hitTestSticker,
     fitCamera,
     faceBrightness,
     shadeColor,
