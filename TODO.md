@@ -4,7 +4,7 @@
 - [x] Create `src/config.js` with sticker colors, inner plastic dark body color (`#111827`), animation duration (`0.18s`), camera defaults (`yaw: -0.65`, `pitch: 0.45`, `fov: 520`), and standard WCA move definitions (`U, U', D, D', L, L', R, R', F, F', B, B'`).
 - [x] Implement `src/cube-math.js` with `createSolvedCube()`, `applyMove(cube, move)`, `applyAlgorithm(cube, notationString)`, `generateScramble(length = 20)` (avoiding redundant consecutive moves on the same axis), and `isSolved(cube)`.
 - [x] Create `tests/run-tests.js` verifying: initial cube has 26 cubies and 54 stickers, `isSolved()` is `true` initially, rotating any face 4 times returns to solved, `R U R' U'` repeated 6 times returns to solved, and reversing a 25-move scramble solves the cube.
-- [ ] Run `node tests/run-tests.js` and check off Milestone 1.
+- [x] Run `node tests/run-tests.js` and check off Milestone 1.
 
 ## Milestone 2: 3D Perspective Renderer, Slice Animation & Camera Orbit
 - [ ] Create `index.html` and `style.css` with a sleek dark studio backdrop, centered full-height responsive `<canvas>`, and clean UI overlay bar.
