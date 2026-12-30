@@ -192,6 +192,153 @@
     return faces;
   }
 
+  // ---- Drawing (AGENTS.md section 4) ----
+
+  function normalize3(v) {
+    const len = Math.hypot(v.x, v.y, v.z) || 1;
+    return { x: v.x / len, y: v.y / len, z: v.z / len };
+  }
+
+  // Fixed world-space studio light, from up-front-right.
+  const LIGHT_DIR = normalize3({ x: 0.35, y: 0.85, z: 0.55 });
+
+  // brightness = 0.78 + 0.22 * dot(normal, lightDir)
+  function faceBrightness(normal) {
+    const dot =
+      normal.x * LIGHT_DIR.x + normal.y * LIGHT_DIR.y + normal.z * LIGHT_DIR.z;
+    return 0.78 + 0.22 * dot;
+  }
+
+  // Multiply a #rrggbb color by a brightness factor, clamped to 255.
+  function shadeColor(hex, brightness) {
+    const n = parseInt(hex.slice(1), 16);
+    const r = Math.min(255, Math.round(((n >> 16) & 255) * brightness));
+    const g = Math.min(255, Math.round(((n >> 8) & 255) * brightness));
+    const b = Math.min(255, Math.round((n & 255) * brightness));
+    return "rgb(" + r + "," + g + "," + b + ")";
+  }
+
+  // The 8 extreme corners of the idle cube: cubie centres span +/-1 and each
+  // cubie is 0.96 wide, so the shell reaches +/-1.48 on every axis.
+  const CUBE_EXTENT = 1 + CUBIE_HALF;
+  const CUBE_CORNERS = [];
+  for (const x of [-CUBE_EXTENT, CUBE_EXTENT]) {
+    for (const y of [-CUBE_EXTENT, CUBE_EXTENT]) {
+      for (const z of [-CUBE_EXTENT, CUBE_EXTENT]) {
+        CUBE_CORNERS.push({ x, y, z });
+      }
+    }
+  }
+
+  // Return a copy of the camera whose fov makes the idle cube fill about 60%
+  // of the shorter canvas side. Projected extent scales linearly with fov, so
+  // one pass over the 8 corners gives the exact factor.
+  function fitCamera(camera, width, height) {
+    const minSide = Math.min(width, height);
+    let maxRatio = 0;
+    for (const c of CUBE_CORNERS) {
+      const r = rotatePoint(c, camera.yaw, camera.pitch);
+      const depth = camera.distance - r.z;
+      if (depth <= 0.1) continue;
+      maxRatio = Math.max(
+        maxRatio,
+        Math.abs(r.x) / depth,
+        Math.abs(r.y) / depth
+      );
+    }
+    if (maxRatio <= 0) return Object.assign({}, camera);
+    return Object.assign({}, camera, { fov: (0.3 * minSide) / maxRatio });
+  }
+
+  // Trace a rounded-corner path through 4 screen points. Corners are cut by
+  // walking `radius` pixels along each edge and bending with a quadratic.
+  function roundedQuadPath(ctx, pts, radius) {
+    const n = pts.length;
+    ctx.beginPath();
+    for (let i = 0; i < n; i++) {
+      const p = pts[i];
+      const a = pts[(i + n - 1) % n];
+      const b = pts[(i + 1) % n];
+      const l1 = Math.hypot(a.x - p.x, a.y - p.y) || 1;
+      const l2 = Math.hypot(b.x - p.x, b.y - p.y) || 1;
+      const r = Math.min(radius, l1 * 0.5, l2 * 0.5);
+      const p1 = {
+        x: p.x + ((a.x - p.x) / l1) * r,
+        y: p.y + ((a.y - p.y) / l1) * r,
+      };
+      const p2 = {
+        x: p.x + ((b.x - p.x) / l2) * r,
+        y: p.y + ((b.y - p.y) / l2) * r,
+      };
+      if (i === 0) ctx.moveTo(p1.x, p1.y);
+      else ctx.lineTo(p1.x, p1.y);
+      ctx.quadraticCurveTo(p.x, p.y, p2.x, p2.y);
+    }
+    ctx.closePath();
+  }
+
+  // Draw the cube. width/height are CSS pixels; dpr scales the backing store
+  // (the canvas element itself is sized width*dpr x height*dpr by main.js).
+  // hover, when given, is { cubie, normal } of the sticker to highlight.
+  function render(ctx, cube, camera, width, height, dpr, hover) {
+    dpr = dpr || 1;
+    const cam = fitCamera(camera, width, height);
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    const faces = buildFaces(cube, cam);
+    for (const f of faces) {
+      // Project the four corners; skip the face if any lands behind camera.
+      const pts = [];
+      let ok = true;
+      for (const c of f.corners) {
+        const s = projectPoint(c, cam, width, height);
+        if (!s) {
+          ok = false;
+          break;
+        }
+        pts.push({ x: s.x, y: s.y });
+      }
+      if (!ok) continue;
+
+      const brightness = faceBrightness(f.normal);
+      if (f.kind === "face") {
+        // Dark body face: plain quad, no shadowBlur (it is slow).
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+        ctx.closePath();
+        ctx.fillStyle = shadeColor(f.color, brightness);
+        ctx.fill();
+      } else {
+        // Sticker: rounded corners, drawn right after its own dark face.
+        let edge = 0;
+        for (let i = 0; i < pts.length; i++) {
+          const a = pts[i];
+          const b = pts[(i + 1) % pts.length];
+          edge += Math.hypot(b.x - a.x, b.y - a.y);
+        }
+        edge /= pts.length;
+        roundedQuadPath(ctx, pts, edge * 0.16);
+        ctx.fillStyle = shadeColor(f.color, brightness);
+        ctx.fill();
+        if (
+          hover &&
+          hover.cubie === f.cubie &&
+          hover.normal.x === f.normal.x &&
+          hover.normal.y === f.normal.y &&
+          hover.normal.z === f.normal.z
+        ) {
+          ctx.strokeStyle = "rgba(255,255,255,0.45)";
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.restore();
+  }
+
   const api = {
     buildCamera,
     rotatePoint,
@@ -200,6 +347,14 @@
     depthOf,
     faceCorners,
     buildFaces,
+    fitCamera,
+    faceBrightness,
+    shadeColor,
+    roundedQuadPath,
+    render,
+    LIGHT_DIR,
+    CUBE_EXTENT,
+    CUBE_CORNERS,
     CUBIE_HALF,
     STICKER_HALF,
     NORMALS,

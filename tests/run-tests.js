@@ -13,6 +13,12 @@ const {
   cameraDirection,
   depthOf,
   buildFaces,
+  fitCamera,
+  faceBrightness,
+  shadeColor,
+  render,
+  CUBE_CORNERS,
+  NORMALS,
 } = renderer;
 const {
   createSolvedCube,
@@ -448,6 +454,149 @@ test("buildFaces returns one dark face per camera-facing cubie normal", () => {
       assert.strictEqual(f.color, CONFIG.BODY_COLOR);
     }
   }
+});
+
+// ---------- render helpers (renderer.js) ----------
+
+test("fitCamera makes the idle cube fill about 60% of the shorter side", () => {
+  const cam = buildCamera();
+  const width = 800;
+  const height = 600;
+  const fitted = fitCamera(cam, width, height);
+  // Project all 8 extreme corners; the largest deviation from the centre
+  // must be about half of 60% of the shorter side (300px * 0.6 / 2 = 180px).
+  let maxDev = 0;
+  for (const c of CUBE_CORNERS) {
+    const s = projectPoint(c, fitted, width, height);
+    assert.ok(s !== null, "corner must stay in front of the camera");
+    maxDev = Math.max(maxDev, Math.abs(s.x - width / 2), Math.abs(s.y - height / 2));
+  }
+  const target = 0.3 * Math.min(width, height);
+  assert.ok(
+    Math.abs(maxDev - target) < target * 0.02,
+    "cube extent " + maxDev + " should be about " + target
+  );
+});
+
+test("fitCamera scales fov with canvas size", () => {
+  const cam = buildCamera();
+  const small = fitCamera(cam, 400, 400);
+  const large = fitCamera(cam, 800, 800);
+  assert.ok(
+    Math.abs(large.fov / small.fov - 2) < 1e-9,
+    "doubling the shorter side should double the fov"
+  );
+});
+
+test("shadeColor scales and clamps hex colors", () => {
+  assert.strictEqual(shadeColor("#ffffff", 1), "rgb(255,255,255)");
+  assert.strictEqual(shadeColor("#000000", 1), "rgb(0,0,0)");
+  assert.strictEqual(shadeColor("#808080", 0.5), "rgb(64,64,64)");
+  // Brightness above 1 clamps at 255 instead of overflowing.
+  assert.strictEqual(shadeColor("#ffffff", 1.5), "rgb(255,255,255)");
+});
+
+test("faceBrightness stays within the 0.56..1.0 lighting band", () => {
+  for (const n of NORMALS) {
+    const b = faceBrightness(n);
+    assert.ok(b >= 0.56 - 1e-9 && b <= 1.0 + 1e-9, "brightness out of band: " + b);
+  }
+  // The up face catches the studio light more than the down face.
+  assert.ok(faceBrightness({ x: 0, y: 1, z: 0 }) > faceBrightness({ x: 0, y: -1, z: 0 }));
+});
+
+// A recording fake 2D context: counts draw calls, stores the last styles.
+function makeFakeCtx() {
+  const ctx = {
+    fills: 0,
+    strokes: 0,
+    clearRects: 0,
+    transforms: 0,
+    lastFillStyle: null,
+    lastStrokeStyle: null,
+    save() {},
+    restore() {},
+    setTransform() {
+      ctx.transforms++;
+    },
+    clearRect() {
+      ctx.clearRects++;
+    },
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    closePath() {},
+    quadraticCurveTo() {},
+    fill() {
+      ctx.fills++;
+    },
+    stroke() {
+      ctx.strokes++;
+    },
+  };
+  Object.defineProperty(ctx, "fillStyle", {
+    set(v) {
+      ctx.lastFillStyle = v;
+    },
+    get() {
+      return ctx.lastFillStyle;
+    },
+  });
+  Object.defineProperty(ctx, "strokeStyle", {
+    set(v) {
+      ctx.lastStrokeStyle = v;
+    },
+    get() {
+      return ctx.lastStrokeStyle;
+    },
+  });
+  return ctx;
+}
+
+test("render draws every face and sticker of the solved cube", () => {
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  const ctx = makeFakeCtx();
+  render(ctx, cube, cam, 800, 600, 2);
+  assert.strictEqual(ctx.clearRects, 1, "render clears once");
+  assert.strictEqual(ctx.transforms, 1, "render applies the dpr transform once");
+  const faces = buildFaces(cube, fitCamera(cam, 800, 600));
+  assert.strictEqual(ctx.fills, faces.length, "one fill per face entry");
+  assert.strictEqual(ctx.strokes, 0, "no hover, no strokes");
+  // Sticker fills must not be the body color.
+  assert.notStrictEqual(ctx.lastFillStyle, shadeColor(CONFIG.BODY_COLOR, 1));
+});
+
+test("render strokes the hovered sticker with the highlight border", () => {
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  // Pick a front-face cubie (has a +Z sticker, visible at the default camera).
+  const cubie = cube.cubies.find((c) =>
+    c.stickers.some((s) => s.normal.x === 0 && s.normal.y === 0 && s.normal.z === 1)
+  );
+  assert.ok(cubie, "expected a front cubie");
+  const ctx = makeFakeCtx();
+  render(ctx, cube, cam, 800, 600, 1, {
+    cubie,
+    normal: { x: 0, y: 0, z: 1 },
+  });
+  assert.strictEqual(ctx.strokes, 1, "exactly one hovered sticker");
+  assert.strictEqual(ctx.lastStrokeStyle, "rgba(255,255,255,0.45)");
+});
+
+test("render does not stroke a hover that is not visible", () => {
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  // A back-face cubie is hidden at the default camera, so no highlight.
+  const cubie = cube.cubies.find((c) =>
+    c.stickers.some((s) => s.normal.x === 0 && s.normal.y === 0 && s.normal.z === -1)
+  );
+  const ctx = makeFakeCtx();
+  render(ctx, cube, cam, 800, 600, 1, {
+    cubie,
+    normal: { x: 0, y: 0, z: -1 },
+  });
+  assert.strictEqual(ctx.strokes, 0);
 });
 
 // ---------- Summary ----------
