@@ -8,7 +8,7 @@
 
 ## Milestone 2: 3D Perspective Renderer, Slice Animation & Camera Orbit
 - [x] Create `index.html` and `style.css` with a sleek dark studio backdrop, centered full-height responsive `<canvas>`, and clean UI overlay bar.
-- [ ] In `src/renderer.js`, write only the camera math: rotate a point by yaw and pitch, and project it to the screen. Export it for Node and test it.
+- [x] In `src/renderer.js`, write only the camera math: rotate a point by yaw and pitch, and project it to the screen. Export it for Node and test it.
 - [ ] Add `buildFaces(cube, camera)`: visible faces in drawing order, using 3 slabs farthest to nearest, and cubies farthest to nearest inside each slab. Put each sticker right after its dark face. Test that a solved cube at the default camera shows 27 stickers.
 - [ ] Add `render(ctx, cube, camera)`: draw those faces with lighting and rounded stickers, scaled by devicePixelRatio.
 - [ ] In `src/main.js`, draw a solved cube on page load and on resize. Test with a fake canvas that something is actually drawn.

@@ -4,6 +4,12 @@
 
 const assert = require("assert");
 const cubeMath = require("../src/cube-math.js");
+const renderer = require("../src/renderer.js");
+const {
+  buildCamera,
+  rotatePoint,
+  projectPoint,
+} = renderer;
 const {
   createSolvedCube,
   applyMove,
@@ -209,6 +215,115 @@ test("cloneCube produces an independent copy", () => {
   applyMove(a, "R");
   assert.strictEqual(isSolved(b), true, "clone should stay solved");
   assert.strictEqual(isSolved(a), false, "original should be unsolved");
+});
+
+// ---------- Camera math (renderer.js) ----------
+
+test("buildCamera fills in defaults and respects overrides", () => {
+  const cam = buildCamera();
+  assert.strictEqual(cam.yaw, -0.65);
+  assert.strictEqual(cam.pitch, 0.45);
+  assert.strictEqual(cam.fov, 520);
+  assert.ok(cam.distance > 0);
+  const cam2 = buildCamera({ yaw: 0.1, distance: 9 });
+  assert.strictEqual(cam2.yaw, 0.1);
+  assert.strictEqual(cam2.distance, 9);
+  assert.strictEqual(cam2.pitch, 0.45, "unspecified fields keep defaults");
+});
+
+test("rotatePoint is the identity at yaw=0, pitch=0", () => {
+  const p = { x: 1, y: -2, z: 3 };
+  const r = rotatePoint(p, 0, 0);
+  assert.deepStrictEqual(r, { x: 1, y: -2, z: 3 });
+});
+
+test("rotatePoint preserves vector length", () => {
+  const angles = [0, 0.3, -0.65, Math.PI / 2, Math.PI, -Math.PI / 3];
+  const points = [
+    { x: 1, y: 0, z: 0 },
+    { x: 0, y: 1, z: 0 },
+    { x: 0, y: 0, z: 1 },
+    { x: 1.5, y: -1.5, z: 1.5 },
+  ];
+  for (const yaw of angles) {
+    for (const pitch of angles) {
+      for (const p of points) {
+        const r = rotatePoint(p, yaw, pitch);
+        const lenIn = Math.hypot(p.x, p.y, p.z);
+        const lenOut = Math.hypot(r.x, r.y, r.z);
+        assert.ok(
+          Math.abs(lenIn - lenOut) < 1e-9,
+          "length changed for " + JSON.stringify(p) + " yaw=" + yaw + " pitch=" + pitch
+        );
+      }
+    }
+  }
+});
+
+test("rotatePoint yaw=+90deg maps +X to -Z", () => {
+  const r = rotatePoint({ x: 1, y: 0, z: 0 }, Math.PI / 2, 0);
+  assert.ok(Math.abs(r.x) < 1e-9);
+  assert.ok(Math.abs(r.y) < 1e-9);
+  assert.ok(Math.abs(r.z + 1) < 1e-9, "expected z=-1, got " + r.z);
+});
+
+test("rotatePoint never yields negative zero", () => {
+  // sin/cos of common angles can produce -0; the + 0 guard must clean it up.
+  const r = rotatePoint({ x: 0, y: 0, z: 0 }, Math.PI, Math.PI);
+  assert.ok(!Object.is(r.x, -0));
+  assert.ok(!Object.is(r.y, -0));
+  assert.ok(!Object.is(r.z, -0));
+});
+
+test("projectPoint flips Y (up is up on screen)", () => {
+  const cam = buildCamera({ yaw: 0, pitch: 0, distance: 6 });
+  const up = projectPoint({ x: 0, y: 1, z: 0 }, cam, 200, 200);
+  const down = projectPoint({ x: 0, y: -1, z: 0 }, cam, 200, 200);
+  assert.ok(up.y < 100, "up point should be above centre, got y=" + up.y);
+  assert.ok(down.y > 100, "down point should be below centre, got y=" + down.y);
+});
+
+test("projectPoint centres the origin", () => {
+  const cam = buildCamera({ yaw: 0, pitch: 0, distance: 6 });
+  const c = projectPoint({ x: 0, y: 0, z: 0 }, cam, 400, 300);
+  assert.strictEqual(c.x, 200);
+  assert.strictEqual(c.y, 150);
+});
+
+test("projectPoint applies perspective (closer points are larger)", () => {
+  const cam = buildCamera({ yaw: 0, pitch: 0, distance: 6 });
+  const near = projectPoint({ x: 0, y: 1, z: 1 }, cam, 200, 200);
+  const far = projectPoint({ x: 0, y: 1, z: -1 }, cam, 200, 200);
+  assert.ok(near.scale > far.scale, "near scale should exceed far scale");
+  // Same world offset, so the nearer point lands further from the centre.
+  assert.ok(Math.abs(near.y - 100) > Math.abs(far.y - 100));
+});
+
+test("projectPoint returns null behind the camera plane", () => {
+  const cam = buildCamera({ yaw: 0, pitch: 0, distance: 6 });
+  const behind = projectPoint({ x: 0, y: 0, z: 10 }, cam, 200, 200);
+  assert.strictEqual(behind, null);
+});
+
+test("projectPoint keeps the whole solved cube in front of the camera", () => {
+  const cam = buildCamera();
+  const cube = createSolvedCube();
+  for (const cubie of cube.cubies) {
+    for (const dx of [-0.5, 0.5]) {
+      for (const dy of [-0.5, 0.5]) {
+        for (const dz of [-0.5, 0.5]) {
+          const corner = {
+            x: cubie.pos.x + dx,
+            y: cubie.pos.y + dy,
+            z: cubie.pos.z + dz,
+          };
+          const s = projectPoint(corner, cam, 800, 600);
+          assert.ok(s !== null, "corner should be in front of the camera");
+          assert.ok(s.depth > 0);
+        }
+      }
+    }
+  }
 });
 
 // ---------- Summary ----------
