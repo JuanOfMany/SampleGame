@@ -75,4 +75,4 @@
 - When the item works, change it to `- [x]`, then run `git add -A` and `git commit` with a clear message.
 - After 3 failed attempts, change the item to `- [!]`, explain why in BLOCKED.md, make sure the tests still pass, and commit.
 - Never delete, skip or weaken a test.
-- After each commit, run exactly `git push`. Never run git reset. Never use the internet or edit files outside this folder.- Shell access is limited. Use your built-in read, glob, grep and edit tools for files. Use the shell only for node, git status, git diff, git log, git add, git commit and git push. If a command is denied, do not retry it; use another way.
+- After each commit, push the current branch. If it has no upstream, use `git push -u origin <branch>`. Never force-push, delete remote branches, or discard work you did not create. Never use the internet or edit files outside this folder.- Shell access is limited. Use your built-in read, glob, grep and edit tools for files. Use the shell only for node, git. If a command is denied, do not retry it; use another way.
