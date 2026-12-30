@@ -15,10 +15,15 @@
         <span id="game-title">ChronoCube 3D</span>
       </div>
       <div class="hud-group" id="hud-center">
-        <!-- Milestone 4: move counter + solve timer -->
+        <span class="hud-stat" id="move-counter" title="Moves">0</span>
+        <span class="hud-stat" id="solve-timer" title="Solve time">0:00.00</span>
       </div>
       <div class="hud-group" id="hud-right">
-        <!-- Milestone 4: scramble / reset / undo / redo / mute buttons -->
+        <button class="hud-btn" id="btn-scramble" type="button">Scramble</button>
+        <button class="hud-btn" id="btn-reset" type="button">Reset</button>
+        <button class="hud-btn" id="btn-undo" type="button" title="Undo (Z)">Undo</button>
+        <button class="hud-btn" id="btn-redo" type="button" title="Redo (Y)">Redo</button>
+        <button class="hud-btn" id="btn-mute" type="button" title="Toggle sound (M)">Sound: On</button>
       </div>
     </header>
   </div>

@@ -24,10 +24,10 @@
 - [x] Run `node tests/run-tests.js` and check off Milestone 3.
 
 ## Milestone 4: Scramble, Solve Flow, Timer, Undo/Redo & Synth Audio
-- [ ] Add top HUD controls: **Scramble** button (`20`-move animated scramble), **Reset** button, **Undo (`Ctrl+Z` / `Z`)** & **Redo (`Y`)** buttons, live **Move Counter**, and **Inspection/Solve Timer** (starts automatically on the first move after a scramble and stops the instant `isSolved(cube)` becomes `true`).
-- [ ] Create `src/audio.js` using Web Audio API to synthesize tactile plastic-click/snap sounds on every slice rotation, a subtle scramble cascade sound, and a celebratory victory chord on solve (with a Mute `M` toggle button).
-- [ ] Add unit tests in `tests/run-tests.js` verifying Undo/Redo history stack consistency and timer/solved-state transitions.
-- [ ] Run `node tests/run-tests.js` and check off Milestone 4.
+- [x] Add top HUD controls: **Scramble** button (`20`-move animated scramble), **Reset** button, **Undo (`Ctrl+Z` / `Z`)** & **Redo (`Y`)** buttons, live **Move Counter**, and **Inspection/Solve Timer** (starts automatically on the first move after a scramble and stops the instant `isSolved(cube)` becomes `true`).
+- [x] Create `src/audio.js` using Web Audio API to synthesize tactile plastic-click/snap sounds on every slice rotation, a subtle scramble cascade sound, and a celebratory victory chord on solve (with a Mute `M` toggle button).
+- [x] Add unit tests in `tests/run-tests.js` verifying Undo/Redo history stack consistency and timer/solved-state transitions.
+- [x] Run `node tests/run-tests.js` and check off Milestone 4.
 
 ## Milestone 5: Solved Celebration, Personal Best Records & Visual Polish
 - [ ] Add a celebratory particle burst + glowing pulse animation when the player solves a scrambled cube, along with a clean **Solved Summary Modal** displaying Solve Time, Total Moves, Turns Per Second (TPS), and Best Time (`localStorage` key `chronocube_best_time`).

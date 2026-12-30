@@ -15,6 +15,14 @@
       moveQueue: [],    // pending { move, kind } entries (Milestone 3)
       history: [],      // applied moves, oldest first (undo stack)
       redoStack: [],    // undone moves, most recent last (redo stack)
+      moves: 0,         // live move counter (player moves only)
+      // Solve timer: armed after a scramble, started by the first player
+      // move, stopped the instant the cube is solved again.
+      timer: { armed: false, running: false, startMs: 0, elapsedMs: 0 },
+      // True while the cube is solved; the unsolved -> solved transition is
+      // what triggers the victory chord and the solved summary.
+      wasSolved: true,
+      muted: false,     // sound off flag (persisted via audio.setMuted)
       width: 0,
       height: 0,
       dpr: 1,
@@ -42,6 +50,96 @@
         state.hover,
         state.activeTurn
       );
+    }
+
+    // ---- HUD: move counter, solve timer (Milestone 4) ----
+    // HUD elements are optional: when an id is missing (e.g. in tests with a
+    // minimal fake document) the wiring is skipped and the state still tracks
+    // everything, so the logic stays testable without a DOM.
+
+    let moveCounterEl = null;
+    let timerEl = null;
+
+    function nowMs() {
+      const w = app.window;
+      if (w.performance && typeof w.performance.now === "function") {
+        return w.performance.now();
+      }
+      return Date.now();
+    }
+
+    // "M:SS.cc" — minutes, seconds, centiseconds.
+    function formatTime(ms) {
+      const total = Math.max(0, Math.floor(ms));
+      const minutes = Math.floor(total / 60000);
+      const seconds = Math.floor((total % 60000) / 1000);
+      const centis = Math.floor((total % 1000) / 10);
+      return (
+        minutes + ":" + String(seconds).padStart(2, "0") + "." + String(centis).padStart(2, "0")
+      );
+    }
+
+    function timerElapsedMs() {
+      return state.timer.running ? nowMs() - state.timer.startMs : state.timer.elapsedMs;
+    }
+
+    // The clock is armed once a scramble finishes; the first player move
+    // starts it, and solving the cube stops it.
+    function armTimer() {
+      state.timer.armed = true;
+      state.timer.running = false;
+      state.timer.startMs = 0;
+      state.timer.elapsedMs = 0;
+    }
+
+    function startTimer() {
+      if (!state.timer.armed || state.timer.running) return;
+      state.timer.armed = false;
+      state.timer.running = true;
+      state.timer.startMs = nowMs();
+    }
+
+    function stopTimer() {
+      if (!state.timer.running) return;
+      state.timer.elapsedMs = nowMs() - state.timer.startMs;
+      state.timer.running = false;
+    }
+
+    function resetTimer() {
+      state.timer.armed = false;
+      state.timer.running = false;
+      state.timer.startMs = 0;
+      state.timer.elapsedMs = 0;
+    }
+
+    function updateHud() {
+      if (moveCounterEl) moveCounterEl.textContent = String(state.moves);
+      if (timerEl) timerEl.textContent = formatTime(timerElapsedMs());
+    }
+
+    // ---- Mute toggle (Milestone 4) ----
+    // The M key and the Sound button flip state.muted; the audio module keeps
+    // the actual mute flag and persists it to localStorage.
+    let muteBtnEl = null;
+
+    function updateMuteButton() {
+      if (muteBtnEl) {
+        muteBtnEl.textContent = state.muted ? "Sound: Off" : "Sound: On";
+      }
+    }
+
+    function toggleMute() {
+      state.muted = !state.muted;
+      if (app.audio && typeof app.audio.setMuted === "function") {
+        app.audio.setMuted(state.muted);
+      }
+      updateMuteButton();
+    }
+
+    // Called the instant isSolved(cube) becomes true after a player move.
+    function onSolved() {
+      if (app.audio && typeof app.audio.playSolve === "function") app.audio.playSolve();
+      updateHud();
     }
 
     // ---- Slice animation driver ----
@@ -79,16 +177,42 @@
       const turn = state.activeTurn;
       app.cubeMath.applyMove(state.cube, turn.move);
       // Bookkeeping depends on why the move ran:
-      //  - "forward": a new move extends the solution and invalidates redo.
+      //  - "forward": a new move extends the solution, invalidates redo and
+      //    counts toward the move counter.
       //  - "undo": undo() already popped history and filled redoStack.
       //  - "redo": redo() already popped redoStack; the move re-enters history.
+      //  - "scramble": not a player move; history stays clean so Undo cannot
+      //    undo the scramble itself.
       if (turn.kind === "forward") {
         state.history.push(turn.move);
         state.redoStack.length = 0;
+        state.moves += 1;
       } else if (turn.kind === "redo") {
         state.history.push(turn.move);
       }
       state.activeTurn = null;
+      // Plastic click for every landed turn (skipped while muted).
+      if (app.audio && typeof app.audio.playTurn === "function") {
+        app.audio.playTurn();
+      }
+      // The last scramble move just landed: arm the clock for the first
+      // player move.
+      if (turn.kind === "scramble" && state.moveQueue.length === 0) {
+        armTimer();
+      }
+      // The solve timer stops the instant the cube is solved again.
+      const solvedNow = app.cubeMath.isSolved(state.cube);
+      if (state.timer.running && solvedNow) {
+        stopTimer();
+      }
+      // Celebrate the unsolved -> solved transition (victory chord, solved
+      // summary). This fires for any player move that lands the cube solved,
+      // whether or not the timer was running.
+      if (solvedNow && !state.wasSolved) {
+        onSolved();
+      }
+      state.wasSolved = solvedNow;
+      updateHud();
       pump();
     }
 
@@ -104,6 +228,7 @@
         finishTurn();
       }
       draw();
+      if (state.timer.running) updateHud();
       if (state.activeTurn) scheduleFrame();
     }
 
@@ -111,7 +236,10 @@
     // "forward" (drag/keyboard), "undo" or "redo"; it drives the history
     // bookkeeping in finishTurn().
     function queueMove(move, kind) {
-      state.moveQueue.push({ move, kind: kind || "forward" });
+      const k = kind || "forward";
+      state.moveQueue.push({ move, kind: k });
+      // The first player move after a scramble starts the clock.
+      if (k === "forward") startTimer();
       pump();
     }
 
@@ -132,6 +260,43 @@
       if (!idle() || state.redoStack.length === 0) return;
       const move = state.redoStack.pop();
       queueMove(move, "redo");
+    }
+
+    // Scramble: drop anything in flight, restore the solved cube, then queue
+    // a 20-move animated scramble. The timer arms once the last move lands.
+    function scramble() {
+      state.activeTurn = null;
+      state.moveQueue.length = 0;
+      state.cube = app.cubeMath.createSolvedCube();
+      state.history.length = 0;
+      state.redoStack.length = 0;
+      state.moves = 0;
+      state.wasSolved = true;
+      resetTimer();
+      if (app.audio && typeof app.audio.playScramble === "function") {
+        app.audio.playScramble();
+      }
+      // generateScramble returns a space-separated notation string ("R U' F2").
+      const moves = app.cubeMath.generateScramble(20).split(" ");
+      for (let i = 0; i < moves.length; i++) {
+        state.moveQueue.push({ move: moves[i], kind: "scramble" });
+      }
+      pump();
+      updateHud();
+    }
+
+    // Reset: back to a solved cube with empty history, counter and timer.
+    function reset() {
+      state.activeTurn = null;
+      state.moveQueue.length = 0;
+      state.cube = app.cubeMath.createSolvedCube();
+      state.history.length = 0;
+      state.redoStack.length = 0;
+      state.moves = 0;
+      state.wasSolved = true;
+      resetTimer();
+      updateHud();
+      draw();
     }
 
     // ---- Mouse controls (AGENTS.md section 3) ----
@@ -277,6 +442,10 @@
 
     function onKeyDown(e) {
       const key = (e.key || "").toLowerCase();
+      if (key === "m") {
+        toggleMute();
+        return;
+      }
       if (key === "z") {
         undo();
         return;
@@ -298,10 +467,31 @@
       app.window.addEventListener("mousemove", onMouseMove);
       app.window.addEventListener("mouseup", onMouseUp);
       app.window.addEventListener("keydown", onKeyDown);
+
+      // HUD wiring (Milestone 4). Every element is optional: a missing one is
+      // simply skipped so the game still runs with a minimal DOM.
+      moveCounterEl = app.document.getElementById("move-counter");
+      timerEl = app.document.getElementById("solve-timer");
+      muteBtnEl = app.document.getElementById("btn-mute");
+      const btnScramble = app.document.getElementById("btn-scramble");
+      const btnReset = app.document.getElementById("btn-reset");
+      const btnUndo = app.document.getElementById("btn-undo");
+      const btnRedo = app.document.getElementById("btn-redo");
+      if (btnScramble) btnScramble.addEventListener("click", scramble);
+      if (btnReset) btnReset.addEventListener("click", reset);
+      if (btnUndo) btnUndo.addEventListener("click", undo);
+      if (btnRedo) btnRedo.addEventListener("click", redo);
+      if (muteBtnEl) muteBtnEl.addEventListener("click", toggleMute);
+      // Restore the persisted mute flag, if any.
+      if (app.audio && typeof app.audio.isMuted === "function" && app.audio.isMuted()) {
+        state.muted = true;
+      }
+      updateMuteButton();
+      updateHud();
     }
 
     init();
-    return { state, resize, draw, queueMove, undo, redo };
+    return { state, resize, draw, queueMove, undo, redo, scramble, reset };
   }
 
   const main = {
@@ -312,6 +502,7 @@
         document: document,
         config: window.CubeApp.config,
         cubeMath: window.CubeApp.cubeMath,
+        audio: window.CubeApp.audio,
         renderer: window.CubeApp.renderer,
       });
     },

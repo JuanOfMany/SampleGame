@@ -39,6 +39,7 @@ const {
   MOVE_DEFS,
   MOVE_BASES,
 } = cubeMath;
+const audio = require("../src/audio.js");
 
 let passed = 0;
 const failures = [];
@@ -820,8 +821,9 @@ test("main.start draws the solved cube on load and redraws on resize", () => {
   const fakeDocument = {
     readyState: "complete",
     getElementById(id) {
-      assert.strictEqual(id, "cube-canvas");
-      return canvas;
+      // Only the canvas exists here; HUD ids return null and main.start must
+      // skip their wiring gracefully.
+      return id === "cube-canvas" ? canvas : null;
     },
     addEventListener() {},
   };
@@ -863,6 +865,14 @@ function makeFakeWindowWithRaf() {
     devicePixelRatio: 1,
     _raf: null,
     _listeners: {},
+    // Fake clock: performance.now() tracks the last rAF timestamp, so timer
+    // tests can drive time deterministically alongside the animation frames.
+    _now: 0,
+    performance: {
+      now() {
+        return win._now;
+      },
+    },
     addEventListener(type, fn) {
       win._listeners[type] = fn;
     },
@@ -874,23 +884,70 @@ function makeFakeWindowWithRaf() {
   return win;
 }
 
+// Run one animation frame at timestamp `t`, keeping the fake clock in sync
+// so performance.now() matches the rAF timestamp.
+function rafAt(win, t) {
+  win._now = t;
+  if (win._raf) win._raf(t);
+}
+
+// A minimal fake DOM element: records textContent and click listeners.
+function makeFakeElement(id) {
+  const el = {
+    id,
+    textContent: "",
+    _listeners: {},
+    addEventListener(type, fn) {
+      el._listeners[type] = fn;
+    },
+    click() {
+      if (el._listeners.click) el._listeners.click({});
+    },
+  };
+  return el;
+}
+
+// The HUD ids main.start looks up, in lookup order.
+const HUD_IDS = [
+  "move-counter",
+  "solve-timer",
+  "btn-scramble",
+  "btn-reset",
+  "btn-undo",
+  "btn-redo",
+  "btn-mute",
+];
+
 function makeGame(win) {
   const canvas = makeFakeCanvas(800, 600);
+  const hudElements = {};
+  for (const id of HUD_IDS) hudElements[id] = makeFakeElement(id);
   const fakeDocument = {
     readyState: "complete",
-    getElementById() {
-      return canvas;
+    getElementById(id) {
+      if (id === "cube-canvas") return canvas;
+      return hudElements[id] || null;
     },
     addEventListener() {},
+  };
+  // Fake audio records calls instead of touching Web Audio.
+  const fakeAudio = {
+    _calls: [],
+    playTurn() { fakeAudio._calls.push("turn"); },
+    playScramble() { fakeAudio._calls.push("scramble"); },
+    playSolve() { fakeAudio._calls.push("solve"); },
+    setMuted(v) { fakeAudio._muted = !!v; },
+    isMuted() { return !!fakeAudio._muted; },
   };
   const game = main.start({
     window: win,
     document: fakeDocument,
     config: CONFIG,
     cubeMath: cubeMath,
+    audio: fakeAudio,
     renderer: renderer,
   });
-  return { game, canvas };
+  return { game, canvas, hud: hudElements, audio: fakeAudio };
 }
 
 test("queueMove starts an animated turn with the right axis, layer and dir", () => {
@@ -1552,6 +1609,219 @@ test("undo and redo are ignored while moves are still animating", () => {
   assert.strictEqual(game.state.activeTurn, null);
   keys(fakeKeyEvent("z"));
   assert.strictEqual(game.state.activeTurn.move, "U'", "Z undoes the last move");
+});
+
+// ---------------------------------------------------------------------------
+// Milestone 4: HUD controls — move counter, solve timer, undo/redo history,
+// mute toggle.
+// ---------------------------------------------------------------------------
+
+test("HUD: move counter increments per forward move, resets on scramble", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, hud } = makeGame(win);
+
+  game.queueMove("R", "forward");
+  win._raf(0);
+  win._raf(200);
+  game.queueMove("U", "forward");
+  win._raf(400);
+  win._raf(600);
+  assert.strictEqual(game.state.moves, 2, "two forward moves counted");
+  assert.strictEqual(hud["move-counter"].textContent, "2");
+
+  game.scramble();
+  assert.strictEqual(game.state.moves, 0, "scramble resets the move counter");
+  win._raf(800);
+  win._raf(5000);
+  assert.strictEqual(game.state.moves, 0, "scramble moves are not counted");
+});
+
+test("HUD: timer arms after scramble, starts on first move, stops on solve", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game } = makeGame(win);
+
+  // Fresh game: the timer is idle.
+  assert.strictEqual(game.state.timer.armed, false);
+  assert.strictEqual(game.state.timer.running, false);
+
+  // Scramble arms the timer once the queue empties. 20 moves at 0.18s each
+  // need ~20 frames; run well past that.
+  game.scramble();
+  rafAt(win, 0);
+  for (let t = 20; t <= 5000; t += 20) rafAt(win, t);
+  assert.strictEqual(game.state.timer.armed, true, "timer armed after scramble");
+  assert.strictEqual(game.state.timer.running, false, "not running yet");
+
+  // The first forward move starts the timer.
+  game.queueMove("R", "forward");
+  rafAt(win, 5100);
+  rafAt(win, 5300);
+  assert.strictEqual(game.state.timer.running, true, "running after first move");
+
+  // Undoing the move does not solve the cube (it is still scrambled), so the
+  // timer keeps running.
+  game.undo();
+  rafAt(win, 5400);
+  rafAt(win, 5600);
+  assert.strictEqual(game.state.timer.running, true, "still running: cube not solved");
+
+  // Reset to a solved cube, then one move + undo: the solve detection stops
+  // the timer the instant isSolved becomes true.
+  game.reset();
+  rafAt(win, 5700);
+  game.queueMove("R", "forward");
+  rafAt(win, 5800);
+  rafAt(win, 6000);
+  game.undo();
+  rafAt(win, 6100);
+  rafAt(win, 6300);
+  assert.strictEqual(isSolved(game.state.cube), true, "back to solved");
+  assert.strictEqual(game.state.timer.running, false, "timer stopped on solve");
+  assert.strictEqual(game.state.timer.elapsedMs >= 0, true);
+});
+
+test("HUD: undo/redo keeps history and redoStack consistent", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game } = makeGame(win);
+
+  game.queueMove("R", "forward");
+  win._raf(0);
+  win._raf(200);
+  game.queueMove("U", "forward");
+  win._raf(400);
+  win._raf(600);
+  assert.deepStrictEqual(game.state.history, ["R", "U"]);
+  assert.deepStrictEqual(game.state.redoStack, []);
+
+  game.undo();
+  win._raf(800);
+  win._raf(1000);
+  assert.deepStrictEqual(game.state.history, ["R"], "undo pops history");
+  assert.deepStrictEqual(game.state.redoStack, ["U"], "undo pushes redo");
+
+  game.undo();
+  win._raf(1200);
+  win._raf(1400);
+  assert.deepStrictEqual(game.state.history, []);
+  assert.deepStrictEqual(game.state.redoStack, ["U", "R"]);
+
+  game.redo();
+  win._raf(1600);
+  win._raf(1800);
+  assert.deepStrictEqual(game.state.history, ["R"]);
+  assert.deepStrictEqual(game.state.redoStack, ["U"]);
+
+  // A new forward move clears the redo stack.
+  game.queueMove("F", "forward");
+  win._raf(2000);
+  win._raf(2200);
+  assert.deepStrictEqual(game.state.history, ["R", "F"]);
+  assert.deepStrictEqual(game.state.redoStack, [], "forward clears redo");
+});
+
+test("HUD: reset returns to solved state with empty history and idle timer", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game } = makeGame(win);
+
+  game.queueMove("R", "forward");
+  win._raf(0);
+  win._raf(200);
+  game.scramble();
+  win._raf(400);
+  win._raf(5000);
+
+  game.reset();
+  win._raf(5200);
+  assert.strictEqual(isSolved(game.state.cube), true, "reset returns to solved");
+  assert.deepStrictEqual(game.state.history, []);
+  assert.deepStrictEqual(game.state.redoStack, []);
+  assert.strictEqual(game.state.moves, 0);
+  assert.strictEqual(game.state.timer.armed, false);
+  assert.strictEqual(game.state.timer.running, false);
+});
+
+test("HUD: mute button and M key toggle mute state", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, hud } = makeGame(win);
+
+  assert.strictEqual(game.state.muted, false, "starts unmuted");
+  assert.strictEqual(hud["btn-mute"].textContent, "Sound: On");
+
+  hud["btn-mute"]._listeners.click();
+  assert.strictEqual(game.state.muted, true, "button click mutes");
+  assert.strictEqual(hud["btn-mute"].textContent, "Sound: Off");
+
+  win._listeners.keydown(fakeKeyEvent("m"));
+  assert.strictEqual(game.state.muted, false, "M key unmutes");
+  assert.strictEqual(hud["btn-mute"].textContent, "Sound: On");
+});
+
+test("audio: turn, scramble and solve sounds fire at the right moments", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, audio: fakeAudio } = makeGame(win);
+
+  // A forward move lands with a click.
+  game.queueMove("R", "forward");
+  rafAt(win, 0);
+  rafAt(win, 200);
+  assert.ok(fakeAudio._calls.includes("turn"), "turn click played");
+
+  // Scramble plays its cascade.
+  fakeAudio._calls.length = 0;
+  game.scramble();
+  assert.ok(fakeAudio._calls.includes("scramble"), "scramble cascade played");
+  rafAt(win, 400);
+  for (let t = 420; t <= 5000; t += 20) rafAt(win, t);
+
+  // Solving the cube plays the victory chord. Start from the solved state
+  // (reset), make one move, then undo it — the solve detection fires.
+  game.reset();
+  rafAt(win, 5100);
+  fakeAudio._calls.length = 0;
+  game.queueMove("R", "forward");
+  rafAt(win, 5200);
+  rafAt(win, 5400);
+  game.undo();
+  rafAt(win, 5500);
+  rafAt(win, 5700);
+  assert.ok(fakeAudio._calls.includes("solve"), "solve chord played");
+});
+
+test("audio: setMuted/isMuted round-trip and persist to localStorage", () => {
+  // Fake localStorage to verify persistence without a browser.
+  const store = {};
+  const fakeLocalStorage = {
+    getItem(key) { return Object.prototype.hasOwnProperty.call(store, key) ? store[key] : null; },
+    setItem(key, value) { store[key] = String(value); },
+  };
+  // The audio module reads the global `localStorage`; swap it in for the test.
+  const savedLocalStorage = global.localStorage;
+  global.localStorage = fakeLocalStorage;
+  try {
+    audio.setMuted(true);
+    assert.strictEqual(audio.isMuted(), true, "muted after setMuted(true)");
+    assert.strictEqual(store["chronocube_muted"], "1", "persisted as 1");
+    audio.setMuted(false);
+    assert.strictEqual(audio.isMuted(), false, "unmuted after setMuted(false)");
+    assert.strictEqual(store["chronocube_muted"], "0", "persisted as 0");
+  } finally {
+    if (savedLocalStorage === undefined) {
+      delete global.localStorage;
+    } else {
+      global.localStorage = savedLocalStorage;
+    }
+  }
+});
+
+test("audio: playTurn and friends are safe with no AudioContext (Node)", () => {
+  // In Node there is no AudioContext; every sound method must be a no-op
+  // rather than throw.
+  audio.setMuted(false);
+  audio.playTurn();
+  audio.playScramble(5);
+  audio.playSolve();
+  audio.init({});
+  assert.strictEqual(audio.isMuted(), false);
 });
 
 // ---------- Summary ----------
