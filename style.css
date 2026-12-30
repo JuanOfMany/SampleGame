@@ -1,0 +1,85 @@
+/* style.css — ChronoCube 3D */
+
+:root {
+  --bg-deep: #0a0d13;
+  --bg-mid: #10141d;
+  --bg-glow: #1c2333;
+  --panel: rgba(17, 24, 39, 0.72);
+  --panel-border: rgba(148, 163, 184, 0.16);
+  --text: #e5e7eb;
+  --text-dim: #9ca3af;
+  --accent: #22c55e;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  color: var(--text);
+  /* Sleek dark studio backdrop: soft spotlight behind the cube. */
+  background:
+    radial-gradient(ellipse 90% 65% at 50% 38%, var(--bg-glow) 0%, var(--bg-mid) 55%, var(--bg-deep) 100%);
+}
+
+#app {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+/* Centered, full-height responsive canvas. */
+#cube-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+
+#cube-canvas.dragging {
+  cursor: grabbing;
+}
+
+/* Clean UI overlay bar across the top. */
+#hud {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: linear-gradient(to bottom, rgba(10, 13, 19, 0.85), rgba(10, 13, 19, 0));
+  pointer-events: none;
+  user-select: none;
+  z-index: 10;
+}
+
+.hud-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+#game-title {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.6);
+}

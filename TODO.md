@@ -7,7 +7,7 @@
 - [x] Run `node tests/run-tests.js` and check off Milestone 1.
 
 ## Milestone 2: 3D Perspective Renderer, Slice Animation & Camera Orbit
-- [ ] Create `index.html` and `style.css` with a sleek dark studio backdrop, centered full-height responsive `<canvas>`, and clean UI overlay bar.
+- [x] Create `index.html` and `style.css` with a sleek dark studio backdrop, centered full-height responsive `<canvas>`, and clean UI overlay bar.
 - [ ] Implement `src/renderer.js` with 3D camera transform (`yaw`, `pitch`), perspective projection, dark cubie core faces + inset rounded sticker quads with subtle lighting/shading based on face normal, and painter's algorithm depth sorting.
 - [ ] Support smooth intermediate slice rotation rendering (`activeTurn = { axis, layer, dir, progress }`) so turning layers animate fluidly in 3D without z-fighting glitches.
 - [ ] Implement background click-and-drag camera orbit (and Right-Click drag orbit) + mouse wheel zoom in `src/main.js`.

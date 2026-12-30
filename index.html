@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ChronoCube 3D</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <canvas id="cube-canvas"></canvas>
+
+    <header id="hud">
+      <div class="hud-group" id="hud-left">
+        <span id="game-title">ChronoCube 3D</span>
+      </div>
+      <div class="hud-group" id="hud-center">
+        <!-- Milestone 4: move counter + solve timer -->
+      </div>
+      <div class="hud-group" id="hud-right">
+        <!-- Milestone 4: scramble / reset / undo / redo / mute buttons -->
+      </div>
+    </header>
+  </div>
+
+  <script src="src/config.js"></script>
+  <script src="src/cube-math.js"></script>
+  <script src="src/audio.js"></script>
+  <script src="src/renderer.js"></script>
+  <script src="src/main.js"></script>
+</body>
+</html>
