@@ -100,9 +100,72 @@
       pump();
     }
 
+    // ---- Camera orbit and zoom (AGENTS.md section 3) ----
+    // Left-drag on the background or right-drag anywhere orbits the camera;
+    // the mouse wheel zooms by scaling the camera distance. (Milestone 3 will
+    // route left-drags that start on a sticker to slice turning instead.)
+
+    const ORBIT_SPEED = 0.006; // radians of yaw/pitch per CSS pixel of drag
+    const ZOOM_STEP = 1.1;     // multiplicative distance change per wheel notch
+
+    let drag = null; // { button, x, y } while a mouse button is held
+
+    function clamp(v, lo, hi) {
+      return Math.max(lo, Math.min(hi, v));
+    }
+
+    function onMouseDown(e) {
+      drag = { button: e.button, x: e.clientX, y: e.clientY };
+      e.preventDefault();
+    }
+
+    function onMouseMove(e) {
+      if (!drag) return;
+      if (drag.button !== 0 && drag.button !== 2) return;
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      drag.x = e.clientX;
+      drag.y = e.clientY;
+      const cam = state.camera;
+      // Grab-style orbit: dragging right turns the front face right (yaw up),
+      // dragging down tilts the top toward the viewer (pitch up).
+      cam.yaw += dx * ORBIT_SPEED;
+      cam.pitch = clamp(
+        cam.pitch + dy * ORBIT_SPEED,
+        app.config.CAMERA.minPitch,
+        app.config.CAMERA.maxPitch
+      );
+      draw();
+    }
+
+    function onMouseUp() {
+      drag = null;
+    }
+
+    function onWheel(e) {
+      e.preventDefault();
+      const cam = state.camera;
+      const factor = e.deltaY > 0 ? ZOOM_STEP : 1 / ZOOM_STEP;
+      cam.distance = clamp(
+        cam.distance * factor,
+        app.config.CAMERA.minDistance,
+        app.config.CAMERA.maxDistance
+      );
+      draw();
+    }
+
+    function onContextMenu(e) {
+      e.preventDefault();
+    }
+
     function init() {
       resize();
       app.window.addEventListener("resize", resize);
+      canvas.addEventListener("mousedown", onMouseDown);
+      canvas.addEventListener("contextmenu", onContextMenu);
+      canvas.addEventListener("wheel", onWheel, { passive: false });
+      app.window.addEventListener("mousemove", onMouseMove);
+      app.window.addEventListener("mouseup", onMouseUp);
     }
 
     init();

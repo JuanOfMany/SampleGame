@@ -37,6 +37,8 @@
     fov: 520,
     minPitch: -1.35,
     maxPitch: 1.35,
+    minDistance: 3.5,
+    maxDistance: 12,
   };
 
   // Standard WCA move definitions.

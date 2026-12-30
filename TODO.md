@@ -13,8 +13,8 @@
 - [x] Add `render(ctx, cube, camera)`: draw those faces with lighting and rounded stickers, scaled by devicePixelRatio.
 - [x] In `src/main.js`, draw a solved cube on page load and on resize. Test with a fake canvas that something is actually drawn.
 - [x] Support smooth intermediate slice rotation rendering (`activeTurn = { axis, layer, dir, progress }`) so turning layers animate fluidly in 3D without z-fighting glitches.
-- [ ] Implement background click-and-drag camera orbit (and Right-Click drag orbit) + mouse wheel zoom in `src/main.js`.
-- [ ] Run `node tests/run-tests.js` and check off Milestone 2.
+- [x] Implement background click-and-drag camera orbit (and Right-Click drag orbit) + mouse wheel zoom in `src/main.js`.
+- [x] Run `node tests/run-tests.js` and check off Milestone 2.
 
 ## Milestone 3: Intuitive Sticker Click-and-Drag & Keyboard Controls
 - [ ] Implement exact 2D point-in-polygon hit testing against rendered sticker quads on `mousedown`.

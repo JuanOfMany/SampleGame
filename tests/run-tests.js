@@ -780,20 +780,24 @@ test("render of a full 180-degree double turn draws without errors", () => {
 const main = require("../src/main.js");
 
 // A fake canvas element: records its backing-store size, serves a fake 2D
-// context, and reports a CSS-pixel bounding rect the test can change.
+// context, reports a CSS-pixel bounding rect the test can change, and captures
+// event listeners so tests can dispatch synthetic mouse events.
 function makeFakeCanvas(width, height) {
   const canvas = {
     width: 0,
     height: 0,
     _rect: { width, height },
     _ctx: makeFakeCtx(),
+    _listeners: {},
     getContext() {
       return canvas._ctx;
     },
     getBoundingClientRect() {
       return canvas._rect;
     },
-    addEventListener() {},
+    addEventListener(type, fn) {
+      canvas._listeners[type] = fn;
+    },
   };
   return canvas;
 }
@@ -845,13 +849,17 @@ test("main.start draws the solved cube on load and redraws on resize", () => {
 
 // ---------- Slice animation driver (main.js) ----------
 
-// A fake window that captures requestAnimationFrame callbacks so tests can
-// drive animation frames with explicit timestamps.
+// A fake window that captures requestAnimationFrame callbacks and window-level
+// event listeners so tests can drive animation frames and mouse events with
+// explicit values.
 function makeFakeWindowWithRaf() {
   const win = {
     devicePixelRatio: 1,
     _raf: null,
-    addEventListener() {},
+    _listeners: {},
+    addEventListener(type, fn) {
+      win._listeners[type] = fn;
+    },
     requestAnimationFrame(fn) {
       win._raf = fn;
       return 1;
@@ -998,6 +1006,145 @@ test("animation draws intermediate frames to the canvas", () => {
     "mid-animation frames are drawn"
   );
   assert.ok(game.state.activeTurn, "still animating");
+});
+
+// ---------- Camera orbit and zoom (main.js) ----------
+
+// ORBIT_SPEED and ZOOM_STEP in src/main.js must match these constants.
+const ORBIT_SPEED = 0.006;
+const ZOOM_STEP = 1.1;
+
+function fakeMouseEvent(x, y, button) {
+  return {
+    clientX: x,
+    clientY: y,
+    button: button || 0,
+    prevented: false,
+    preventDefault() {
+      this.prevented = true;
+    },
+  };
+}
+
+function fakeWheelEvent(deltaY) {
+  return {
+    deltaY,
+    prevented: false,
+    preventDefault() {
+      this.prevented = true;
+    },
+  };
+}
+
+test("left-drag on the background orbits the camera and redraws", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+  const yaw0 = game.state.camera.yaw;
+  const pitch0 = game.state.camera.pitch;
+  const clears0 = canvas._ctx.clearRects;
+
+  canvas._listeners.mousedown(fakeMouseEvent(100, 100, 0));
+  win._listeners.mousemove(fakeMouseEvent(160, 130, 0));
+
+  assert.ok(
+    Math.abs(game.state.camera.yaw - (yaw0 + 60 * ORBIT_SPEED)) < 1e-9,
+    "yaw follows horizontal drag"
+  );
+  assert.ok(
+    Math.abs(game.state.camera.pitch - (pitch0 + 30 * ORBIT_SPEED)) < 1e-9,
+    "pitch follows vertical drag"
+  );
+  assert.ok(canvas._ctx.clearRects > clears0, "orbit redraws the scene");
+});
+
+test("right-drag orbits the camera and the context menu is suppressed", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+  const yaw0 = game.state.camera.yaw;
+
+  canvas._listeners.mousedown(fakeMouseEvent(200, 200, 2));
+  win._listeners.mousemove(fakeMouseEvent(140, 200, 2));
+  assert.ok(
+    Math.abs(game.state.camera.yaw - (yaw0 - 60 * ORBIT_SPEED)) < 1e-9,
+    "right-drag orbits too"
+  );
+
+  const menu = fakeMouseEvent(0, 0, 0);
+  canvas._listeners.contextmenu(menu);
+  assert.ok(menu.prevented, "contextmenu default is prevented");
+});
+
+test("orbit pitch is clamped to the configured range", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+  const { minPitch, maxPitch } = CONFIG.CAMERA;
+
+  // Drag far down: pitch pins at maxPitch and stays there.
+  canvas._listeners.mousedown(fakeMouseEvent(100, 100, 0));
+  win._listeners.mousemove(fakeMouseEvent(100, 1100, 0));
+  assert.strictEqual(game.state.camera.pitch, maxPitch);
+  win._listeners.mousemove(fakeMouseEvent(100, 2100, 0));
+  assert.strictEqual(game.state.camera.pitch, maxPitch, "stays clamped");
+
+  // Drag far up from the clamp: pitch pins at minPitch and stays there.
+  win._listeners.mousemove(fakeMouseEvent(100, 100, 0));
+  assert.strictEqual(game.state.camera.pitch, minPitch);
+  win._listeners.mousemove(fakeMouseEvent(100, 50, 0));
+  assert.strictEqual(game.state.camera.pitch, minPitch, "stays clamped at min");
+});
+
+test("releasing the mouse button ends the orbit drag", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+
+  canvas._listeners.mousedown(fakeMouseEvent(100, 100, 0));
+  win._listeners.mousemove(fakeMouseEvent(160, 100, 0));
+  const yawAfterDrag = game.state.camera.yaw;
+
+  win._listeners.mouseup();
+  win._listeners.mousemove(fakeMouseEvent(400, 100, 0));
+  assert.strictEqual(game.state.camera.yaw, yawAfterDrag, "no orbit after mouseup");
+});
+
+test("mousemove without a pressed button does not orbit", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+  const yaw0 = game.state.camera.yaw;
+  const clears0 = canvas._ctx.clearRects;
+
+  win._listeners.mousemove(fakeMouseEvent(300, 300, 0));
+  assert.strictEqual(game.state.camera.yaw, yaw0);
+  assert.strictEqual(canvas._ctx.clearRects, clears0, "no redraw without a drag");
+});
+
+test("wheel zooms the camera distance within the configured bounds", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+  const { minDistance, maxDistance } = CONFIG.CAMERA;
+  const d0 = game.state.camera.distance;
+  assert.strictEqual(d0, 6, "default distance");
+
+  // Wheel up (deltaY < 0) zooms in: distance shrinks by one step.
+  const wheelUp = fakeWheelEvent(-100);
+  canvas._listeners.wheel(wheelUp);
+  assert.ok(wheelUp.prevented, "wheel default is prevented");
+  assert.ok(
+    Math.abs(game.state.camera.distance - d0 / ZOOM_STEP) < 1e-9,
+    "zoom in shrinks distance"
+  );
+
+  // Wheel down zooms back out.
+  canvas._listeners.wheel(fakeWheelEvent(100));
+  assert.ok(
+    Math.abs(game.state.camera.distance - d0) < 1e-9,
+    "zoom out restores distance"
+  );
+
+  // Zooming in far pins at minDistance; zooming out far pins at maxDistance.
+  for (let i = 0; i < 50; i++) canvas._listeners.wheel(fakeWheelEvent(-100));
+  assert.strictEqual(game.state.camera.distance, minDistance);
+  for (let i = 0; i < 100; i++) canvas._listeners.wheel(fakeWheelEvent(100));
+  assert.strictEqual(game.state.camera.distance, maxDistance);
 });
 
 // ---------- Summary ----------
