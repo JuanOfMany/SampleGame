@@ -91,6 +91,24 @@
     return rotatePoint(p, camera.yaw, camera.pitch).z;
   }
 
+  // Rotate a point or vector around a world axis by `angle` radians. Matches
+  // the AGENTS.md section 2 formulas exactly at angle = +/-PI/2:
+  //   X: (x,y,z) -> (x, y*c - z*s, y*s + z*c)
+  //   Y: (x,y,z) -> (x*c + z*s, y, -x*s + z*c)
+  //   Z: (x,y,z) -> (x*c - y*s, x*s + y*c, z)
+  // The `+ 0` normalises any -0 back to 0.
+  function rotateAroundAxis(p, axis, angle) {
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    if (axis === "x") {
+      return { x: p.x + 0, y: p.y * c - p.z * s + 0, z: p.y * s + p.z * c + 0 };
+    }
+    if (axis === "y") {
+      return { x: p.x * c + p.z * s + 0, y: p.y + 0, z: -p.x * s + p.z * c + 0 };
+    }
+    return { x: p.x * c - p.y * s + 0, y: p.x * s + p.y * c + 0, z: p.z + 0 };
+  }
+
   // Four corners of a square face centred at `center`, facing `normal`,
   // with half-width `half`. The two tangent axes of the normal are used.
   function faceCorners(center, normal, half) {
@@ -109,21 +127,39 @@
   }
 
   // Build the ordered draw list for a cube. The cube is split into 3 slabs
-  // along the axis most aligned with the view direction; slabs are drawn
-  // farthest to nearest, and cubies within a slab farthest to nearest.
+  // along the turning axis when a slice is mid-animation (`activeTurn`), or
+  // along the axis most aligned with the view direction when idle. Slabs are
+  // drawn farthest to nearest, and cubies within a slab farthest to nearest.
   // Each camera-facing cubie face is emitted as a dark body quad, with its
   // sticker quad immediately after it. Faces pointing away are skipped.
-  function buildFaces(cube, camera) {
+  //
+  // `activeTurn` is { axis, layer, dir, progress } with progress in (0, 1).
+  // Cubies whose coordinate on `axis` equals `layer` are drawn rotated by
+  // dir * progress * 90 degrees around that axis. Because a rotation around an
+  // axis preserves the coordinate along it, the turning layer never leaves its
+  // slab, so slab ordering keeps the three layers separated and glitch-free.
+  function buildFaces(cube, camera, activeTurn) {
     const camDir = cameraDirection(camera);
-
-    // Slab axis: whichever world axis the camera looks along most.
     const axes = ["x", "y", "z"];
-    let slabAxis = axes[0];
-    for (const a of axes) {
-      if (Math.abs(camDir[a]) > Math.abs(camDir[slabAxis])) slabAxis = a;
+
+    // Slab axis and rotation state.
+    let slabAxis;
+    let rot = null;
+    if (activeTurn && activeTurn.progress > 0 && activeTurn.progress < 1) {
+      slabAxis = activeTurn.axis;
+      rot = {
+        axis: activeTurn.axis,
+        layer: activeTurn.layer,
+        angle: (activeTurn.dir * activeTurn.progress * Math.PI) / 2,
+      };
+    } else {
+      slabAxis = axes[0];
+      for (const a of axes) {
+        if (Math.abs(camDir[a]) > Math.abs(camDir[slabAxis])) slabAxis = a;
+      }
     }
 
-    // Group cubies into slabs by their coordinate on the slab axis.
+    // Group cubies into slabs by their (unrotated) coordinate on the slab axis.
     const slabs = new Map();
     for (const k of [-1, 0, 1]) slabs.set(k, []);
     for (const cubie of cube.cubies) {
@@ -136,34 +172,46 @@
       (a, b) => a * camDir[slabAxis] - b * camDir[slabAxis]
     );
 
+    const isTurning = (cubie) => rot && cubie.pos[rot.axis] === rot.layer;
+    // Effective (rotated) position of a cubie, used for depth sorting.
+    const effPos = (cubie) =>
+      isTurning(cubie) ? rotateAroundAxis(cubie.pos, rot.axis, rot.angle) : cubie.pos;
+
     const faces = [];
     for (const k of slabOrder) {
       const cubies = slabs.get(k);
       // Farthest cubie first inside the slab.
-      cubies.sort(
-        (a, b) => depthOf(a.pos, camera) - depthOf(b.pos, camera)
-      );
+      cubies.sort((a, b) => depthOf(effPos(a), camera) - depthOf(effPos(b), camera));
       for (const cubie of cubies) {
+        const turning = isTurning(cubie);
         for (const normal of NORMALS) {
+          // The normal as drawn: rotated with the cubie when it is turning.
+          const n = turning ? rotateAroundAxis(normal, rot.axis, rot.angle) : normal;
           // Skip faces pointing away from the camera.
-          const dot =
-            normal.x * camDir.x + normal.y * camDir.y + normal.z * camDir.z;
+          const dot = n.x * camDir.x + n.y * camDir.y + n.z * camDir.z;
           if (dot <= 0) continue;
 
-          const center = {
+          // Face centre in the cubie's unrotated frame, then rotated.
+          const base = {
             x: cubie.pos.x + normal.x * CUBIE_HALF,
             y: cubie.pos.y + normal.y * CUBIE_HALF,
             z: cubie.pos.z + normal.z * CUBIE_HALF,
           };
+          const center = turning ? rotateAroundAxis(base, rot.axis, rot.angle) : base;
           const depth = depthOf(center, camera);
+
+          // Corners: build the axis-aligned quad, then rotate it with the cubie.
+          const corners = faceCorners(base, normal, CUBIE_HALF).map((c) =>
+            turning ? rotateAroundAxis(c, rot.axis, rot.angle) : c
+          );
 
           // Dark body face.
           faces.push({
             kind: "face",
             cubie,
-            normal,
+            normal: n,
             center,
-            corners: faceCorners(center, normal, CUBIE_HALF),
+            corners,
             color: CONFIG.BODY_COLOR,
             depth,
           });
@@ -176,12 +224,15 @@
               s.normal.z === normal.z
           );
           if (sticker) {
+            const sCorners = faceCorners(base, normal, STICKER_HALF).map((c) =>
+              turning ? rotateAroundAxis(c, rot.axis, rot.angle) : c
+            );
             faces.push({
               kind: "sticker",
               cubie,
-              normal,
+              normal: n,
               center,
-              corners: faceCorners(center, normal, STICKER_HALF),
+              corners: sCorners,
               color: sticker.color,
               depth,
             });
@@ -280,14 +331,16 @@
   // Draw the cube. width/height are CSS pixels; dpr scales the backing store
   // (the canvas element itself is sized width*dpr x height*dpr by main.js).
   // hover, when given, is { cubie, normal } of the sticker to highlight.
-  function render(ctx, cube, camera, width, height, dpr, hover) {
+  // activeTurn, when given, is { axis, layer, dir, progress } for a slice that
+  // is mid-animation.
+  function render(ctx, cube, camera, width, height, dpr, hover, activeTurn) {
     dpr = dpr || 1;
     const cam = fitCamera(camera, width, height);
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, width, height);
 
-    const faces = buildFaces(cube, cam);
+    const faces = buildFaces(cube, cam, activeTurn);
     for (const f of faces) {
       // Project the four corners; skip the face if any lands behind camera.
       const pts = [];
@@ -345,6 +398,7 @@
     projectPoint,
     cameraDirection,
     depthOf,
+    rotateAroundAxis,
     faceCorners,
     buildFaces,
     fitCamera,

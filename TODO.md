@@ -12,7 +12,7 @@
 - [x] Add `buildFaces(cube, camera)`: visible faces in drawing order, using 3 slabs farthest to nearest, and cubies farthest to nearest inside each slab. Put each sticker right after its dark face. Test that a solved cube at the default camera shows 27 stickers.
 - [x] Add `render(ctx, cube, camera)`: draw those faces with lighting and rounded stickers, scaled by devicePixelRatio.
 - [x] In `src/main.js`, draw a solved cube on page load and on resize. Test with a fake canvas that something is actually drawn.
-- [ ] Support smooth intermediate slice rotation rendering (`activeTurn = { axis, layer, dir, progress }`) so turning layers animate fluidly in 3D without z-fighting glitches.
+- [x] Support smooth intermediate slice rotation rendering (`activeTurn = { axis, layer, dir, progress }`) so turning layers animate fluidly in 3D without z-fighting glitches.
 - [ ] Implement background click-and-drag camera orbit (and Right-Click drag orbit) + mouse wheel zoom in `src/main.js`.
 - [ ] Run `node tests/run-tests.js` and check off Milestone 2.
 

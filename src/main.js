@@ -37,8 +37,67 @@
         state.width,
         state.height,
         state.dpr,
-        state.hover
+        state.hover,
+        state.activeTurn
       );
+    }
+
+    // ---- Slice animation driver ----
+    // Moves are queued; one animates at a time. While a slice turns,
+    // state.activeTurn = { move, axis, layer, dir, progress } and the renderer
+    // draws the layer at dir * progress * 90 degrees. When progress reaches 1
+    // the move is applied to the cube state and the next queued move starts.
+
+    let rafId = null;
+    let lastTime = null;
+
+    function scheduleFrame() {
+      if (rafId === null && typeof app.window.requestAnimationFrame === "function") {
+        rafId = app.window.requestAnimationFrame(tick);
+      }
+    }
+
+    function pump() {
+      if (state.activeTurn || state.moveQueue.length === 0) return;
+      const move = state.moveQueue.shift();
+      const parsed = app.cubeMath.parseMove(move);
+      state.activeTurn = {
+        move,
+        axis: parsed.axis,
+        layer: parsed.layer,
+        dir: parsed.dir,
+        progress: 0,
+      };
+      lastTime = null;
+      scheduleFrame();
+    }
+
+    function finishTurn() {
+      const turn = state.activeTurn;
+      app.cubeMath.applyMove(state.cube, turn.move);
+      state.activeTurn = null;
+      pump();
+    }
+
+    // One animation frame. `now` is a timestamp in ms (rAF convention).
+    function tick(now) {
+      rafId = null;
+      if (!state.activeTurn) return;
+      if (lastTime === null) lastTime = now;
+      const dt = (now - lastTime) / 1000;
+      lastTime = now;
+      state.activeTurn.progress += dt / app.config.ANIMATION_DURATION;
+      if (state.activeTurn.progress >= 1) {
+        finishTurn();
+      }
+      draw();
+      if (state.activeTurn) scheduleFrame();
+    }
+
+    // Queue a move ("R", "U'", "F2", ...) for animated execution.
+    function queueMove(move) {
+      state.moveQueue.push(move);
+      pump();
     }
 
     function init() {
@@ -47,7 +106,7 @@
     }
 
     init();
-    return { state, resize, draw };
+    return { state, resize, draw, queueMove };
   }
 
   const main = {

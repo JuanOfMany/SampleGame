@@ -12,6 +12,7 @@ const {
   projectPoint,
   cameraDirection,
   depthOf,
+  rotateAroundAxis,
   buildFaces,
   fitCamera,
   faceBrightness,
@@ -456,6 +457,158 @@ test("buildFaces returns one dark face per camera-facing cubie normal", () => {
   }
 });
 
+// ---------- rotateAroundAxis (renderer.js) ----------
+
+test("rotateAroundAxis matches the AGENTS.md section 2 formulas at +90", () => {
+  const p = { x: 1, y: 2, z: 3 };
+  // X: (x,y,z) -> (x,-z,y)
+  const rx = rotateAroundAxis(p, "x", Math.PI / 2);
+  assert.ok(Math.abs(rx.x - 1) < 1e-9);
+  assert.ok(Math.abs(rx.y + 3) < 1e-9, "x-rot y should be -z, got " + rx.y);
+  assert.ok(Math.abs(rx.z - 2) < 1e-9, "x-rot z should be y, got " + rx.z);
+  // Y: (x,y,z) -> (z,y,-x)
+  const ry = rotateAroundAxis(p, "y", Math.PI / 2);
+  assert.ok(Math.abs(ry.x - 3) < 1e-9);
+  assert.ok(Math.abs(ry.y - 2) < 1e-9);
+  assert.ok(Math.abs(ry.z + 1) < 1e-9);
+  // Z: (x,y,z) -> (-y,x,z)
+  const rz = rotateAroundAxis(p, "z", Math.PI / 2);
+  assert.ok(Math.abs(rz.x + 2) < 1e-9);
+  assert.ok(Math.abs(rz.y - 1) < 1e-9);
+  assert.ok(Math.abs(rz.z - 3) < 1e-9);
+});
+
+test("rotateAroundAxis at -90 equals applying +90 three times", () => {
+  const points = [
+    { x: 1, y: 2, z: 3 },
+    { x: -1, y: 0, z: 1 },
+    { x: 0, y: -1, z: 0 },
+  ];
+  for (const axis of ["x", "y", "z"]) {
+    for (const p of points) {
+      const once = rotateAroundAxis(p, axis, Math.PI / 2);
+      const twice = rotateAroundAxis(once, axis, Math.PI / 2);
+      const thrice = rotateAroundAxis(twice, axis, Math.PI / 2);
+      const neg = rotateAroundAxis(p, axis, -Math.PI / 2);
+      assert.ok(
+        Math.abs(neg.x - thrice.x) < 1e-9 &&
+          Math.abs(neg.y - thrice.y) < 1e-9 &&
+          Math.abs(neg.z - thrice.z) < 1e-9,
+        axis + " mismatch for " + JSON.stringify(p)
+      );
+    }
+  }
+});
+
+test("rotateAroundAxis preserves length and never yields negative zero", () => {
+  const angles = [0, 0.4, Math.PI / 2, Math.PI, -Math.PI / 2, -Math.PI];
+  const points = [
+    { x: 1, y: 0, z: 0 },
+    { x: 0, y: 1, z: 0 },
+    { x: 0.5, y: -0.5, z: 0.5 },
+  ];
+  for (const axis of ["x", "y", "z"]) {
+    for (const angle of angles) {
+      for (const p of points) {
+        const r = rotateAroundAxis(p, axis, angle);
+        const lenIn = Math.hypot(p.x, p.y, p.z);
+        const lenOut = Math.hypot(r.x, r.y, r.z);
+        assert.ok(Math.abs(lenIn - lenOut) < 1e-9, "length changed on " + axis);
+        assert.ok(!Object.is(r.x, -0) && !Object.is(r.y, -0) && !Object.is(r.z, -0));
+      }
+    }
+  }
+});
+
+// ---------- buildFaces with activeTurn (renderer.js) ----------
+
+test("buildFaces forces the slab axis to the turning axis during a turn", () => {
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  // Default camera looks mostly along Z, but an X turn must slab along X.
+  const turn = { axis: "x", layer: 1, dir: -1, progress: 0.5 };
+  const faces = buildFaces(cube, cam, turn);
+  const seen = [];
+  for (const f of faces) {
+    const k = f.cubie.pos.x;
+    if (seen[seen.length - 1] !== k) seen.push(k);
+  }
+  assert.deepStrictEqual(seen, [-1, 0, 1], "slabs must draw farthest to nearest along X");
+});
+
+test("buildFaces rotates the turning layer around the axis", () => {
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  // Halfway through an U move: layer y=1, dir -1, progress 0.5 -> -45deg.
+  const turn = { axis: "y", layer: 1, dir: -1, progress: 0.5 };
+  const angle = (-1 * 0.5 * Math.PI) / 2;
+  const faces = buildFaces(cube, cam, turn);
+
+  let turningChecked = 0;
+  for (const f of faces) {
+    const turning = f.cubie.pos.y === 1;
+    if (!turning) {
+      // Non-turning cubies keep axis-aligned geometry.
+      assert.deepStrictEqual(f.center, {
+        x: f.cubie.pos.x + f.normal.x * 0.48,
+        y: f.cubie.pos.y + f.normal.y * 0.48,
+        z: f.cubie.pos.z + f.normal.z * 0.48,
+      });
+      continue;
+    }
+    turningChecked++;
+    // Rotated cubie: centre = rotated position + rotated normal * half.
+    const eff = rotateAroundAxis(f.cubie.pos, "y", angle);
+    assert.ok(
+      Math.abs(f.center.x - (eff.x + f.normal.x * 0.48)) < 1e-9 &&
+        Math.abs(f.center.y - (eff.y + f.normal.y * 0.48)) < 1e-9 &&
+        Math.abs(f.center.z - (eff.z + f.normal.z * 0.48)) < 1e-9,
+      "turning face centre not rotated: " + JSON.stringify(f.center)
+    );
+  }
+  assert.ok(turningChecked > 0, "expected some turning-layer faces");
+});
+
+test("buildFaces at progress 0 or 1 matches the idle draw list", () => {
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  const idle = buildFaces(cube, cam);
+  for (const progress of [0, 1]) {
+    const turn = { axis: "x", layer: 1, dir: -1, progress };
+    const faces = buildFaces(cube, cam, turn);
+    assert.strictEqual(faces.length, idle.length, "progress " + progress + " length");
+    for (let i = 0; i < faces.length; i++) {
+      assert.strictEqual(faces[i].kind, idle[i].kind);
+      assert.strictEqual(faces[i].cubie, idle[i].cubie);
+      assert.strictEqual(faces[i].color, idle[i].color);
+      for (let c = 0; c < 4; c++) {
+        assert.ok(
+          Math.abs(faces[i].corners[c].x - idle[i].corners[c].x) < 1e-9 &&
+            Math.abs(faces[i].corners[c].y - idle[i].corners[c].y) < 1e-9 &&
+            Math.abs(faces[i].corners[c].z - idle[i].corners[c].z) < 1e-9,
+          "progress " + progress + " corner " + c + " differs from idle"
+        );
+      }
+    }
+  }
+});
+
+test("buildFaces keeps sticker-after-face order during a turn", () => {
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  const turn = { axis: "z", layer: 1, dir: -1, progress: 0.37 };
+  const faces = buildFaces(cube, cam, turn);
+  assert.ok(faces.length > 0);
+  for (let i = 0; i < faces.length; i++) {
+    if (faces[i].kind !== "sticker") continue;
+    assert.ok(i > 0);
+    const prev = faces[i - 1];
+    assert.strictEqual(prev.kind, "face");
+    assert.strictEqual(prev.cubie, faces[i].cubie);
+    assert.deepStrictEqual(prev.normal, faces[i].normal);
+  }
+});
+
 // ---------- render helpers (renderer.js) ----------
 
 test("fitCamera makes the idle cube fill about 60% of the shorter side", () => {
@@ -599,6 +752,29 @@ test("render does not stroke a hover that is not visible", () => {
   assert.strictEqual(ctx.strokes, 0);
 });
 
+test("render draws a mid-turn slice without errors", () => {
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  const ctx = makeFakeCtx();
+  const turn = { axis: "y", layer: 1, dir: -1, progress: 0.5 };
+  render(ctx, cube, cam, 800, 600, 2, null, turn);
+  assert.strictEqual(ctx.clearRects, 1);
+  const faces = buildFaces(cube, fitCamera(cam, 800, 600), turn);
+  assert.strictEqual(ctx.fills, faces.length, "one fill per face entry mid-turn");
+  assert.ok(faces.length > 0, "mid-turn still draws faces");
+});
+
+test("render of a full 180-degree double turn draws without errors", () => {
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  const ctx = makeFakeCtx();
+  // dir -2 (R2) at progress 0.5 is a 180-degree slice rotation.
+  const turn = { axis: "x", layer: 1, dir: -2, progress: 0.5 };
+  render(ctx, cube, cam, 800, 600, 1, null, turn);
+  assert.strictEqual(ctx.clearRects, 1);
+  assert.ok(ctx.fills > 0);
+});
+
 // ---------- main.js bootstrap (fake canvas + page) ----------
 
 const main = require("../src/main.js");
@@ -665,6 +841,163 @@ test("main.start draws the solved cube on load and redraws on resize", () => {
   assert.strictEqual(canvas.height, 800);
   assert.ok(canvas._ctx.fills > fillsAfterLoad, "redraws after resize");
   assert.strictEqual(canvas._ctx.clearRects, 2, "one clear per draw");
+});
+
+// ---------- Slice animation driver (main.js) ----------
+
+// A fake window that captures requestAnimationFrame callbacks so tests can
+// drive animation frames with explicit timestamps.
+function makeFakeWindowWithRaf() {
+  const win = {
+    devicePixelRatio: 1,
+    _raf: null,
+    addEventListener() {},
+    requestAnimationFrame(fn) {
+      win._raf = fn;
+      return 1;
+    },
+  };
+  return win;
+}
+
+function makeGame(win) {
+  const canvas = makeFakeCanvas(800, 600);
+  const fakeDocument = {
+    readyState: "complete",
+    getElementById() {
+      return canvas;
+    },
+    addEventListener() {},
+  };
+  const game = main.start({
+    window: win,
+    document: fakeDocument,
+    config: CONFIG,
+    cubeMath: cubeMath,
+    renderer: renderer,
+  });
+  return { game, canvas };
+}
+
+test("queueMove starts an animated turn with the right axis, layer and dir", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game } = makeGame(win);
+  game.queueMove("R");
+  const t = game.state.activeTurn;
+  assert.ok(t, "activeTurn set");
+  assert.strictEqual(t.move, "R");
+  assert.strictEqual(t.axis, "x");
+  assert.strictEqual(t.layer, 1);
+  assert.strictEqual(t.dir, -1);
+  assert.strictEqual(t.progress, 0);
+  assert.ok(win._raf, "a frame was scheduled");
+});
+
+test("animation frames advance progress and apply the move at the end", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game } = makeGame(win);
+  game.queueMove("R");
+
+  // First frame at t=0: dt is zero, nothing applied yet.
+  win._raf(0);
+  assert.ok(game.state.activeTurn, "still turning");
+  assert.strictEqual(game.state.activeTurn.progress, 0);
+  assert.ok(isSolved(game.state.cube), "cube unchanged mid-animation");
+
+  // 90ms in (half of the 180ms duration): progress 0.5.
+  win._raf(90);
+  assert.ok(game.state.activeTurn);
+  assert.ok(
+    Math.abs(game.state.activeTurn.progress - 0.5) < 1e-9,
+    "progress should be 0.5, got " + game.state.activeTurn.progress
+  );
+  assert.ok(isSolved(game.state.cube), "cube unchanged mid-animation");
+
+  // 200ms in: past the duration, the move is applied and the turn ends.
+  win._raf(200);
+  assert.strictEqual(game.state.activeTurn, null, "turn finished");
+  assert.strictEqual(isSolved(game.state.cube), false, "R was applied");
+
+  // The applied state matches a direct applyMove.
+  const expected = createSolvedCube();
+  applyMove(expected, "R");
+  const got = game.state.cube;
+  assert.strictEqual(got.cubies.length, expected.cubies.length);
+  for (let i = 0; i < got.cubies.length; i++) {
+    assert.deepStrictEqual(got.cubies[i].pos, expected.cubies[i].pos);
+    assert.deepStrictEqual(got.cubies[i].stickers, expected.cubies[i].stickers);
+  }
+});
+
+test("queued moves run one after another without dropping inputs", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game } = makeGame(win);
+  game.queueMove("R");
+  game.queueMove("U");
+  game.queueMove("F'");
+  assert.strictEqual(game.state.moveQueue.length, 2, "two waits behind the active turn");
+  assert.strictEqual(game.state.activeTurn.move, "R");
+
+  // Finish R (180ms), then U should start automatically.
+  win._raf(0);
+  win._raf(200);
+  assert.ok(game.state.activeTurn, "U starts after R");
+  assert.strictEqual(game.state.activeTurn.move, "U");
+  assert.strictEqual(game.state.moveQueue.length, 1);
+
+  // Finish U, then F' starts.
+  win._raf(400);
+  win._raf(600);
+  assert.ok(game.state.activeTurn);
+  assert.strictEqual(game.state.activeTurn.move, "F'");
+
+  // Finish F': queue empty, no turn active, loop stops scheduling.
+  win._raf(800);
+  win._raf(1000);
+  assert.strictEqual(game.state.activeTurn, null);
+  assert.strictEqual(game.state.moveQueue.length, 0);
+
+  // All three moves applied.
+  const expected = createSolvedCube();
+  applyAlgorithm(expected, "R U F'");
+  const got = game.state.cube;
+  for (let i = 0; i < got.cubies.length; i++) {
+    assert.deepStrictEqual(got.cubies[i].pos, expected.cubies[i].pos);
+  }
+});
+
+test("double moves animate with dir +/-2 and land on the doubled state", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game } = makeGame(win);
+  game.queueMove("R2");
+  assert.strictEqual(game.state.activeTurn.dir, -2, "R2 keeps the base direction doubled");
+
+  win._raf(0);
+  win._raf(100);
+  assert.ok(game.state.activeTurn, "still turning at 100ms of 180ms");
+  win._raf(300);
+  assert.strictEqual(game.state.activeTurn, null);
+
+  const expected = createSolvedCube();
+  applyMove(expected, "R2");
+  const got = game.state.cube;
+  for (let i = 0; i < got.cubies.length; i++) {
+    assert.deepStrictEqual(got.cubies[i].pos, expected.cubies[i].pos);
+  }
+});
+
+test("animation draws intermediate frames to the canvas", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+  const fillsBefore = canvas._ctx.fills;
+  game.queueMove("U");
+  win._raf(0);
+  win._raf(50);
+  assert.ok(
+    canvas._ctx.fills > fillsBefore,
+    "mid-animation frames are drawn"
+  );
+  assert.ok(game.state.activeTurn, "still animating");
 });
 
 // ---------- Summary ----------
