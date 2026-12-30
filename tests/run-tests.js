@@ -599,6 +599,74 @@ test("render does not stroke a hover that is not visible", () => {
   assert.strictEqual(ctx.strokes, 0);
 });
 
+// ---------- main.js bootstrap (fake canvas + page) ----------
+
+const main = require("../src/main.js");
+
+// A fake canvas element: records its backing-store size, serves a fake 2D
+// context, and reports a CSS-pixel bounding rect the test can change.
+function makeFakeCanvas(width, height) {
+  const canvas = {
+    width: 0,
+    height: 0,
+    _rect: { width, height },
+    _ctx: makeFakeCtx(),
+    getContext() {
+      return canvas._ctx;
+    },
+    getBoundingClientRect() {
+      return canvas._rect;
+    },
+    addEventListener() {},
+  };
+  return canvas;
+}
+
+test("main.start draws the solved cube on load and redraws on resize", () => {
+  const canvas = makeFakeCanvas(800, 600);
+  const listeners = {};
+  const fakeWindow = {
+    devicePixelRatio: 2,
+    addEventListener(type, fn) {
+      listeners[type] = fn;
+    },
+  };
+  const fakeDocument = {
+    readyState: "complete",
+    getElementById(id) {
+      assert.strictEqual(id, "cube-canvas");
+      return canvas;
+    },
+    addEventListener() {},
+  };
+  const game = main.start({
+    window: fakeWindow,
+    document: fakeDocument,
+    config: CONFIG,
+    cubeMath: cubeMath,
+    renderer: renderer,
+  });
+
+  // Backing store is CSS size * devicePixelRatio.
+  assert.strictEqual(canvas.width, 1600);
+  assert.strictEqual(canvas.height, 1200);
+  assert.strictEqual(game.state.cube.cubies.length, 26, "starts solved");
+  assert.ok(isSolved(game.state.cube));
+
+  // Something is actually drawn on load.
+  const fillsAfterLoad = canvas._ctx.fills;
+  assert.ok(fillsAfterLoad > 0, "expected fills on load, got " + fillsAfterLoad);
+  assert.strictEqual(canvas._ctx.clearRects, 1, "one clear on load");
+
+  // Resize to a new CSS size: backing store and redraw follow.
+  canvas._rect = { width: 400, height: 400 };
+  listeners.resize();
+  assert.strictEqual(canvas.width, 800);
+  assert.strictEqual(canvas.height, 800);
+  assert.ok(canvas._ctx.fills > fillsAfterLoad, "redraws after resize");
+  assert.strictEqual(canvas._ctx.clearRects, 2, "one clear per draw");
+});
+
 // ---------- Summary ----------
 
 console.log("\n" + passed + " passed, " + failures.length + " failed");
