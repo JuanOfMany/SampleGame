@@ -13,7 +13,7 @@
       "git diff*": "allow",
       "git add *": "allow",
       "git commit *": "allow",
-      "node *": "allow"
+      "node *": "allow", "Select-Object*": "allow", "Select-String*": "allow", "Sort-Object*": "allow", "Measure-Object*": "allow", "Format-Table*": "allow", "Format-List*": "allow", "Out-String*": "allow", "Get-Item *": "allow", "Get-Location*": "allow", "findstr *": "allow", "type *": "allow", "echo *": "allow", "git push": "allow", "git log*": "allow", "git show*": "allow", "ls*": "allow", "dir*": "allow", "cat *": "allow", "Get-ChildItem*": "allow", "Get-Content *": "allow", "Test-Path *": "allow", "mkdir *": "allow", "New-Item *": "allow"
     }
   }
 }

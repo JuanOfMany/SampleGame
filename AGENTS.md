@@ -1,30 +1,78 @@
-# AGENTS.md — Technical Specification: 3D Interactive Rubik's Cube
+# AGENTS.md - Technical Specification: ChronoCube 3D
 
-## Project Overview
-Build **ChronoCube 3D**, a smooth 60 FPS interactive 3D Rubik's Cube web app playable directly in Chrome via `index.html` (and testable via Node.js).
+## 1. Tech Stack
+- Vanilla ES2022 JavaScript, HTML5 and CSS3. No TypeScript, bundlers, npm packages or CDNs.
+- Graphics: Canvas 2D API with a custom 3D perspective projection.
+- Audio: Web Audio API only, no sound files.
+- Storage: localStorage keys `chronocube_best_time` and `chronocube_muted`. Wrap all access in try/catch.
+- Tests: Node.js built-in `assert`, run with `node tests/run-tests.js`.
+- Must run from `file://`. Do NOT use `<script type="module">`. Load scripts in this order:
+  `src/config.js` -> `src/cube-math.js` -> `src/audio.js` -> `src/renderer.js` -> `src/main.js`
+- Attach each module to `window.CubeApp` in the browser, and export it with `if (typeof module !== "undefined") module.exports = ...` for Node.
 
-## Critical Architecture Rules
-1. **No Build Tools & `file://` Safe:**
-   - Do NOT use `type="module"` `<script>` tags or external CDN dependencies (no Three.js CDN) so `index.html` runs offline via `file://` without CORS issues.
-   - Structure `src/*.js` to attach cleanly to `window.CubeApp` in the browser while exporting via `if (typeof module !== "undefined") module.exports = ...` for Node.js `tests/run-tests.js`.
-   - Load scripts in strict order in `index.html`: `config.js` -> `cube-math.js` -> `audio.js` -> `renderer.js` -> `main.js`.
-2. **Exact Integer State Representation (`src/cube-math.js`):**
-   - Represent the cube as 26 non-center cubies, each with integer coordinates `pos: { x, y, z }` where `x, y, z ∈ {-1, 0, 1}` (excluding `(0,0,0)`), and a list of colored stickers, each with a `color` and an outward unit normal vector `normal: { x, y, z }`.
-   - Standard Western color scheme:
-     - `+Y` (Up / Top): White (`#f8fafc`)
-     - `-Y` (Down / Bottom): Yellow (`#facc15`)
-     - `+Z` (Front): Green (`#22c55e`)
-     - `-Z` (Back): Blue (`#3b82f6`)
-     - `+X` (Right): Red (`#ef4444`)
-     - `-X` (Left): Orange (`#f97316`)
-   - Applying a 90° move (`U, U', D, D', L, L', R, R', F, F', B, B', M, E, S`) rotates matching cubies' `pos` and sticker `normal` vectors by exact integer 90° rotation matrices—zero floating-point drift.
-   - `isSolved(state)`: returns `true` iff on every one of the 6 faces (`+X, -X, +Y, -Y, +Z, -Z`), all 9 stickers sharing that outward normal have the exact same color.
-   - `src/cube-math.js` must have ZERO `window`, `document`, or `canvas` dependencies so `node tests/run-tests.js` runs in milliseconds.
-3. **3D Projection & Click-and-Drag Picking (`src/renderer.js` & `src/main.js`):**
-   - Render using HTML5 Canvas 2D perspective projection with camera `yaw` and `pitch` angles, backface culling (skip faces pointing away from camera), and painter's algorithm depth sorting (sort visible sticker quads back-to-front by average camera-space Z).
-   - Store the projected 2D screen polygon (`[{x, y}, ...]`), cubie `pos`, and sticker `normal` for every rendered sticker each frame so mouse hit-testing uses exact 2D point-in-polygon detection.
-   - **Mouse Interaction Rules:**
-     - **Click & drag on a sticker:** Once mouse moves `> 10px`, project the 2D screen drag vector `(dx, dy)` onto the two 3D tangent axes lying in the plane of the clicked sticker's `normal` (projected to 2D screen space). Pick the tangent axis with the larger dot product to determine the exact slice (`axis: 'x'|'y'|'z'`, `layer: -1|0|1`, and `dir: 1|-1`), and smoothly animate the 90° turn over `0.18s` before committing the integer state update.
-     - **Click & drag on empty background (or Right-Click drag anywhere):** Smoothly orbit camera `yaw` and `pitch`.
-4. **Verification & Git Discipline:**
-   - Every milestone must expand and pass `node tests/run-tests.js` using Node's built-in `assert` module before committing.
+## 2. Cube State and Rotation (`src/cube-math.js`)
+- This file must have no DOM, window or canvas references.
+- Right-handed coordinates:
+  - `+X` Right, Red `#ef4444`. `-X` Left, Orange `#f97316`
+  - `+Y` Up, White `#f8fafc`. `-Y` Down, Yellow `#facc15`
+  - `+Z` Front, Green `#22c55e`. `-Z` Back, Blue `#3b82f6`
+- 26 cubies: every `pos: { x, y, z }` with values -1, 0 or 1, except the hidden core (0,0,0). Face centers ARE included.
+- Each cubie has `stickers: [{ color, normal: { x, y, z } }]`. There are 54 stickers in total.
+- A turn rotates both `pos` and every sticker `normal` of the cubies in that layer.
+- Rotation by +90 degrees:
+  - Around X: `(x, y, z) -> (x, -z, y)`
+  - Around Y: `(x, y, z) -> (z, y, -x)`
+  - Around Z: `(x, y, z) -> (-y, x, z)`
+  - For -90 degrees, apply the +90 formula 3 times.
+- Add `+ 0` to every rotated value so `-0` becomes `0`.
+- Moves (a prime reverses the sign, a 2 applies the move twice):
+  - `R`: layer x = 1, -90 around X
+  - `L`: layer x = -1, +90 around X
+  - `U`: layer y = 1, -90 around Y
+  - `D`: layer y = -1, +90 around Y
+  - `F`: layer z = 1, -90 around Z
+  - `B`: layer z = -1, +90 around Z
+  - `M`: layer x = 0, +90 around X
+  - `E`: layer y = 0, +90 around Y
+  - `S`: layer z = 0, -90 around Z
+- Accept primes and doubles (`R2`) for all nine moves.
+- `isSolved(cube)` is true when, for each of the 6 normals, all 9 stickers have the same color.
+
+## 3. Mouse Controls
+- On mousedown over a sticker, record `cubiePos`, `faceNormal` and the mouse position.
+- After 12px of movement, choose the turn:
+  1. Project the two tangent axes of `faceNormal` to screen space and normalize both.
+  2. Pick the tangent with the larger absolute dot product with the drag vector.
+  3. Flip that tangent if its dot product is negative.
+  4. Rotation axis = `cross(faceNormal, tangent)`. Its sign gives the direction (+90 or -90).
+  5. Layer = the `cubiePos` value on that axis.
+- Dragging the empty background, or right-dragging anywhere, orbits the camera. Clamp pitch to -1.35..1.35. Disable the right-click menu on the canvas.
+- Hit-test with point-in-polygon in CSS pixels, not device pixels.
+
+## 4. Rendering (`src/renderer.js`)
+- Scale the canvas by `devicePixelRatio`. Screen Y points down, so flip Y when projecting.
+- The idle cube fills about 60% of the smaller canvas side.
+- Drawing order: split the cube into 3 slabs along the turning axis (any axis when idle). Draw the slabs farthest to nearest from the camera. Skip faces pointing away from the camera.
+- Draw each sticker immediately after its own dark face. Never sort stickers separately.
+- Cubies are 0.96 units wide with body color `#111827`. Stickers are 0.84 units wide with rounded corners.
+- Lighting: `brightness = 0.78 + 0.22 * dot(normal, lightDir)`.
+- Highlight the hovered sticker with a `rgba(255,255,255,0.45)` border.
+- Do not use shadowBlur on cube faces; it is slow.
+
+## 5. Required Tests
+- From solved, a clockwise move sends stickers like this. R: Front to Up. L: Front to Down. U: Front to Left. D: Front to Right. F: Up to Right. B: Up to Left. M: Front to Down. E: Front to Right. S: Up to Right.
+- Every move followed by its prime returns to solved.
+- `R U R' U'` repeated 6 times returns to solved.
+- `R U` repeated first returns to solved after exactly 105 repeats.
+- A scramble followed by its inverse returns to solved.
+- `resolveDragToMove()` gives the right move from several camera angles.
+- From Milestone 2 on: load all scripts with a fake canvas and page, run 300 frames, press keys, drag the mouse, and fail on any error.
+
+## 6. Unattended Rules
+- Work through TODO.md from top to bottom. When an item is finished, reread AGENTS.md and TODO.md and start the next one right away. Do not stop, summarize or ask questions while any `- [ ]` item is left.
+- If there are uncommitted changes at the start, an earlier session was interrupted. Continue from them.
+- Run `node tests/run-tests.js` before finishing, if it exists. All tests must pass.
+- When the item works, change it to `- [x]`, then run `git add -A` and `git commit` with a clear message.
+- After 3 failed attempts, change the item to `- [!]`, explain why in BLOCKED.md, make sure the tests still pass, and commit.
+- Never delete, skip or weaken a test.
+- After each commit, run exactly `git push`. Never run git reset. Never use the internet or edit files outside this folder.- Shell access is limited. Use your built-in read, glob, grep and edit tools for files. Use the shell only for node, git status, git diff, git log, git add, git commit and git push. If a command is denied, do not retry it; use another way.
