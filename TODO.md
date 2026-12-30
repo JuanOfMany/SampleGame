@@ -1,51 +1,33 @@
-# TODO.md — Neon Protocol Implementation Plan
+# TODO.md — ChronoCube 3D Implementation Plan
 
-## Milestone 1: Foundation, Arena Obstacles & Player Movement
-- [ ] Create `index.html` and `style.css` (dark `#0b0e14` background, centered responsive `1280x720` canvas with crisp aspect-ratio scaling and custom crosshair cursor).
-- [ ] Create `src/config.js` with arena dimensions (`1280x720`), 4 symmetric tactical cover pillars, and player constants (`radius: 16`, `maxHp: 100`, `speed: 280`, `dashSpeed: 760`, `dashDuration: 0.16`, `dashCooldown: 1.8`, `invulnAfterHit: 0.6`).
-- [ ] Implement `src/logic.js` core state factory (`createGameState()`), WASD/Arrow movement with diagonal normalization, circle-vs-rectangle sliding collision against arena walls and the 4 cover pillars, and Spacebar dash with cooldown + brief invulnerability frames.
-- [ ] Implement `src/renderer.js` and `src/main.js` to render the arena floor grid, cover pillars, player ship oriented toward mouse aim, aim laser sight, and top-left HP + Dash cooldown HUD.
-- [ ] Create `tests/run-tests.js` testing: diagonal speed normalization, arena wall clamping, pillar collision push-out, and dash cooldown/duration state transitions.
-- [ ] Run `node tests/run-tests.js`, mark Milestone 1 complete, and commit (`git add . && git commit -m "feat: milestone 1 core arena, pillars, and player movement"`).
+## Milestone 1: Pure Cube State Engine & Move Notation
+- [ ] Create `src/config.js` with sticker colors, inner plastic dark body color (`#111827`), animation duration (`0.18s`), camera defaults (`yaw: -0.65`, `pitch: 0.45`, `fov: 520`), and standard WCA move definitions (`U, U', D, D', L, L', R, R', F, F', B, B'`).
+- [ ] Implement `src/cube-math.js` with `createSolvedCube()`, `applyMove(cube, move)`, `applyAlgorithm(cube, notationString)`, `generateScramble(length = 20)` (avoiding redundant consecutive moves on the same axis), and `isSolved(cube)`.
+- [ ] Create `tests/run-tests.js` verifying: initial cube has 26 cubies and 54 stickers, `isSolved()` is `true` initially, rotating any face 4 times returns to solved, `R U R' U'` repeated 6 times returns to solved, and reversing a 25-move scramble solves the cube.
+- [ ] Run `node tests/run-tests.js`, check off Milestone 1, and commit (`git add . && git commit -m "feat: milestone 1 integer 3D rubiks cube math engine and tests"`).
 
-## Milestone 2: Twin-Stick Weapons, Projectiles & Cover Blocking
-- [ ] Add Primary Fire (Left-Click hold): rapid plasma bolts (`speed: 780`, `fireRate: 6.5/s`, `damage: 18`, `radius: 5`) spawned from the player's barrel toward the cursor.
-- [ ] Add Secondary Ability — EMP Nova (`Right-Click` or `E`): expands a shockwave ring (`radius: 170`, `damage: 55`, `knockback: 320`, `cooldown: 5.0s`) around the player that damages/pushes enemies and destroys enemy projectiles.
-- [ ] Implement projectile movement, lifetime expiration, and wall/pillar impact destruction in `src/logic.js`.
-- [ ] Add unit tests in `tests/run-tests.js` verifying fire-rate throttling, EMP Nova cooldown + AoE radius filtering, and projectile-pillar collision removal.
-- [ ] Run `node tests/run-tests.js`, mark Milestone 2 complete, and commit (`git add . && git commit -m "feat: milestone 2 primary plasma fire and EMP nova"`).
+## Milestone 2: 3D Perspective Renderer, Slice Animation & Camera Orbit
+- [ ] Create `index.html` and `style.css` with a sleek dark studio backdrop, centered full-height responsive `<canvas>`, and clean UI overlay bar.
+- [ ] Implement `src/renderer.js` with 3D camera transform (`yaw`, `pitch`), perspective projection, dark cubie core faces + inset rounded sticker quads with subtle lighting/shading based on face normal, and painter's algorithm depth sorting.
+- [ ] Support smooth intermediate slice rotation rendering (`activeTurn = { axis, layer, dir, progress }`) so turning layers animate fluidly in 3D without z-fighting glitches.
+- [ ] Implement background click-and-drag camera orbit (and Right-Click drag orbit) + mouse wheel zoom in `src/main.js`.
+- [ ] Run `node tests/run-tests.js`, check off Milestone 2, and commit (`git add . && git commit -m "feat: milestone 2 3D perspective renderer, slice animation, and camera orbit"`).
 
-## Milestone 3: Enemy Archetypes, Wave Director & AI Behaviors
-- [ ] Implement 3 distinct enemy types in `src/config.js` and `src/logic.js`:
-  1. **Stalker (Rusher):** Fast crimson triangle (`hp: 36`, `speed: 195`, `damage: 14`, `xp: 12`) that chases the player directly.
-  2. **Bruiser (Tank):** Heavy amber hexagon (`hp: 130`, `speed: 95`, `damage: 26`, `xp: 30`, knockback resistant) that advances steadily.
-  3. **Rail-Sniper (Ranged):** Violet diamond (`hp: 54`, `speed: 120`, `preferredRange: 360`, `xp: 22`) that keeps distance, projects a `0.9s` warning laser line, and fires a fast sniper bolt (`speed: 560`, `damage: 20`).
-- [ ] Implement wave spawning director: spawns enemies along safe edge portals outside a `260px` safety radius around the player, scaling wave budget and enemy mix every wave (`wave 1, 2, 3...`).
-- [ ] Add enemy-vs-pillar collision, enemy-vs-enemy soft separation (so enemies don't stack into a single pixel), hit-flash timers, and player damage/invulnerability handling.
-- [ ] Add unit tests in `tests/run-tests.js` verifying safe spawn distance from player, sniper telegraph -> fire state machine, and wave progression triggers.
-- [ ] Run `node tests/run-tests.js`, mark Milestone 3 complete, and commit (`git add . && git commit -m "feat: milestone 3 enemy archetypes, sniper telegraphs, and wave director"`).
+## Milestone 3: Intuitive Sticker Click-and-Drag & Keyboard Controls
+- [ ] Implement exact 2D point-in-polygon hit testing against rendered sticker quads on `mousedown`.
+- [ ] Implement 2D-to-3D drag axis resolution in `src/cube-math.js` (`resolveDragToMove(normal, screenTangentU, screenTangentV, dragDx, dragDy)`): maps the user's screen drag vector onto the two perpendicular face tangents to trigger the exact expected slice turn (`U, D, L, R, F, B, M, E, S` and primes).
+- [ ] Add move queueing so fast consecutive drags or keyboard shortcuts (`U, D, L, R, F, B` + `Shift` for prime, `Z` for Undo) execute cleanly without dropping inputs.
+- [ ] Add unit tests in `tests/run-tests.js` testing `resolveDragToMove` across multiple camera angles and sticker normals.
+- [ ] Run `node tests/run-tests.js`, check off Milestone 3, and commit (`git add . && git commit -m "feat: milestone 3 click-and-drag slice turning and move queue"`).
 
-## Milestone 4: Juicy Game Feel, XP Gems & Web Audio Synthesizer
-- [ ] Add XP shard drops on enemy death with magnetic pull when within `130px` of the player, combo kill multiplier timer (`2.5s` window), floating damage numbers, explosion particle bursts, and directional screen shake.
-- [ ] Create `src/audio.js` using Web Audio API (`OscillatorNode` + `BiquadFilterNode` + white-noise bursts) for distinct sound effects: plasma shot, EMP shockwave, enemy hit, enemy explosion, XP pickup chime (pitch scales with combo), dash whoosh, and level-up fanfare.
-- [ ] Add top-right HUD elements: Wave counter, Score + Combo badge, and a clickable Mute (`M` key) toggle icon.
-- [ ] Add unit tests in `tests/run-tests.js` verifying XP magnet attraction, combo decay/increment math, and level-up threshold scaling.
-- [ ] Run `node tests/run-tests.js`, mark Milestone 4 complete, and commit (`git add . && git commit -m "feat: milestone 4 juice, xp magnets, combos, and synth audio"`).
+## Milestone 4: Scramble, Solve Flow, Timer, Undo/Redo & Synth Audio
+- [ ] Add top HUD controls: **Scramble** button (`20`-move animated scramble), **Reset** button, **Undo (`Ctrl+Z` / `Z`)** & **Redo (`Y`)** buttons, live **Move Counter**, and **Inspection/Solve Timer** (starts automatically on the first move after a scramble and stops the instant `isSolved(cube)` becomes `true`).
+- [ ] Create `src/audio.js` using Web Audio API to synthesize tactile plastic-click/snap sounds on every slice rotation, a subtle scramble cascade sound, and a celebratory victory chord on solve (with a Mute `M` toggle button).
+- [ ] Add unit tests in `tests/run-tests.js` verifying Undo/Redo history stack consistency and timer/solved-state transitions.
+- [ ] Run `node tests/run-tests.js`, check off Milestone 4, and commit (`git add . && git commit -m "feat: milestone 4 scramble, timer, undo/redo, and tactile web audio"`).
 
-## Milestone 5: Roguelite Level-Up Upgrades & Wave-5 Boss
-- [ ] Implement `LEVEL_UP` pause state when XP fills: present 3 non-duplicate upgrade cards selectable via click or keys `1`, `2`, `3`:
-  - **Split Barrel:** +1 projectile per shot (with slight spread)
-  - **Overclocked Core:** +20% fire rate & +15% projectile speed
-  - **Phase Rounds:** Projectiles pierce +1 additional enemy
-  - **Thruster Mod:** +15% move speed & -20% dash cooldown
-  - **Capacitor Surge:** +35% EMP Nova radius & -20% EMP cooldown
-  - **Nanite Plating:** +25 Max HP & heal 35 HP immediately
-- [ ] Implement **Dreadnought Boss** every 5th wave (`hp: 650 * (wave/5)`, `radius: 34`): alternates between a telegraphed charge dash and a 12-projectile radial bullet spiral. Render a dedicated Boss HP bar at the bottom of the arena.
-- [ ] Add unit tests in `tests/run-tests.js` verifying unique 3-card upgrade rolls, upgrade stat stacking (multishot + piercing), and Boss wave spawning on wave 5.
-- [ ] Run `node tests/run-tests.js`, mark Milestone 5 complete, and commit (`git add . && git commit -m "feat: milestone 5 roguelite upgrade cards and wave-5 dreadnought boss"`).
-
-## Milestone 6: Title Screen, Pause Menu, Game Over Summary & Final QA
-- [ ] Implement polished `TITLE` overlay (animated background grid, controls legend: `WASD` Move, `Mouse` Aim/Shoot, `Right-Click/E` EMP, `Space` Dash, `M` Mute, `ESC` Pause, Best Score display, and `START RUN` button).
-- [ ] Implement `PAUSED` (`ESC`) overlay with Resume and Restart buttons, and `GAME_OVER` summary card showing Waves Cleared, Enemies Defeated, Shots Fired / Accuracy %, Max Combo, New High Score badge (`localStorage`), and `PLAY AGAIN` button.
-- [ ] Run full end-to-end simulation test in `tests/run-tests.js` (simulating 600 ticks of movement, shooting, enemy spawning, leveling up, and game over) to guarantee zero runtime exceptions.
-- [ ] Run `node tests/run-tests.js`, mark Milestone 6 complete, and commit (`git add . && git commit -m "feat: milestone 6 title screen, pause/gameover UI, and final QA"`).
+## Milestone 5: Solved Celebration, Personal Best Records & Visual Polish
+- [ ] Add a celebratory particle burst + glowing pulse animation when the player solves a scrambled cube, along with a clean **Solved Summary Modal** displaying Solve Time, Total Moves, Turns Per Second (TPS), and Best Time (`localStorage` key `chronocube_best_time`).
+- [ ] Add a subtle **2D Unfolded Net Mini-Map** toggle in the bottom-right corner (helpful for inspecting the back faces without orbiting) and a collapsible **Controls & Notation Help** popover.
+- [ ] Run full end-to-end simulation tests in `tests/run-tests.js` (simulating scramble -> undo/redo -> solve -> high score state) to verify zero errors.
+- [ ] Run `node tests/run-tests.js`, check off Milestone 5, and commit (`git add . && git commit -m "feat: milestone 5 victory celebration, mini-map net, and best time persistence"`).

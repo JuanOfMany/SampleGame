@@ -1,20 +1,30 @@
-# AGENTS.md — Technical Specification & Engineering Rules
+# AGENTS.md — Technical Specification: 3D Interactive Rubik's Cube
 
 ## Project Overview
-Build **Neon Protocol**, a 60 FPS top-down 2D twin-stick arena survival shooter playable directly in Chrome via `index.html` (and testable via Node.js).
+Build **ChronoCube 3D**, a smooth 60 FPS interactive 3D Rubik's Cube web app playable directly in Chrome via `index.html` (and testable via Node.js).
 
 ## Critical Architecture Rules
-1. **No Build Tools & File-Protocol Safe:**
-   - Do NOT use `type="module"` `<script>` tags if opening `index.html` over `file://` causes CORS errors—OR structure `src/*.js` so they attach cleanly to a global `window.Game` namespace in the browser while exporting via `if (typeof module !== "undefined") module.exports = ...` for Node.js `tests/run-tests.js`.
-   - Load scripts in strict dependency order in `index.html`: `config.js` -> `logic.js` -> `audio.js` -> `renderer.js` -> `main.js`.
-2. **Strict Logic / Rendering Separation:**
-   - `src/config.js`: All tunable gameplay constants (arena size `1280x720`, player speed `280 px/s`, dash speed `760 px/s`, dash duration `0.16s`, dash cooldown `1.8s`, weapon stats, enemy stats, upgrade definitions).
-   - `src/logic.js`: 100% pure functions and deterministic state updates (`dt` clamped to max `0.05s`). Zero `document`, `window`, `canvas`, or `AudioContext` references allowed in `src/logic.js` so `node tests/run-tests.js` runs in milliseconds.
-   - `src/audio.js`: Self-contained Web Audio API procedural synthesizer (`AudioContext` initialized lazily on first user click/keypress; includes `muted` flag).
-   - `src/renderer.js`: All HTML5 Canvas 2D drawing routines (neon grid, arena pillars/cover, glowing entities, telegraph lines, floating damage text, particles, HUD bars, modal cards).
-   - `src/main.js`: Input listeners (WASD/Arrows, Mouse move/down/contextmenu, Space, E, Escape), `requestAnimationFrame` loop, state transitions (`TITLE`, `PLAYING`, `LEVEL_UP`, `PAUSED`, `GAME_OVER`), and `localStorage` high score persistence (`neon_protocol_best`).
-3. **Zero External Assets:**
-   - No external PNGs, MP3s, fonts, or CDN links. Everything is drawn with Canvas 2D primitives and synthesized with Web Audio oscillators/noise buffers.
+1. **No Build Tools & `file://` Safe:**
+   - Do NOT use `type="module"` `<script>` tags or external CDN dependencies (no Three.js CDN) so `index.html` runs offline via `file://` without CORS issues.
+   - Structure `src/*.js` to attach cleanly to `window.CubeApp` in the browser while exporting via `if (typeof module !== "undefined") module.exports = ...` for Node.js `tests/run-tests.js`.
+   - Load scripts in strict order in `index.html`: `config.js` -> `cube-math.js` -> `audio.js` -> `renderer.js` -> `main.js`.
+2. **Exact Integer State Representation (`src/cube-math.js`):**
+   - Represent the cube as 26 non-center cubies, each with integer coordinates `pos: { x, y, z }` where `x, y, z ∈ {-1, 0, 1}` (excluding `(0,0,0)`), and a list of colored stickers, each with a `color` and an outward unit normal vector `normal: { x, y, z }`.
+   - Standard Western color scheme:
+     - `+Y` (Up / Top): White (`#f8fafc`)
+     - `-Y` (Down / Bottom): Yellow (`#facc15`)
+     - `+Z` (Front): Green (`#22c55e`)
+     - `-Z` (Back): Blue (`#3b82f6`)
+     - `+X` (Right): Red (`#ef4444`)
+     - `-X` (Left): Orange (`#f97316`)
+   - Applying a 90° move (`U, U', D, D', L, L', R, R', F, F', B, B', M, E, S`) rotates matching cubies' `pos` and sticker `normal` vectors by exact integer 90° rotation matrices—zero floating-point drift.
+   - `isSolved(state)`: returns `true` iff on every one of the 6 faces (`+X, -X, +Y, -Y, +Z, -Z`), all 9 stickers sharing that outward normal have the exact same color.
+   - `src/cube-math.js` must have ZERO `window`, `document`, or `canvas` dependencies so `node tests/run-tests.js` runs in milliseconds.
+3. **3D Projection & Click-and-Drag Picking (`src/renderer.js` & `src/main.js`):**
+   - Render using HTML5 Canvas 2D perspective projection with camera `yaw` and `pitch` angles, backface culling (skip faces pointing away from camera), and painter's algorithm depth sorting (sort visible sticker quads back-to-front by average camera-space Z).
+   - Store the projected 2D screen polygon (`[{x, y}, ...]`), cubie `pos`, and sticker `normal` for every rendered sticker each frame so mouse hit-testing uses exact 2D point-in-polygon detection.
+   - **Mouse Interaction Rules:**
+     - **Click & drag on a sticker:** Once mouse moves `> 10px`, project the 2D screen drag vector `(dx, dy)` onto the two 3D tangent axes lying in the plane of the clicked sticker's `normal` (projected to 2D screen space). Pick the tangent axis with the larger dot product to determine the exact slice (`axis: 'x'|'y'|'z'`, `layer: -1|0|1`, and `dir: 1|-1`), and smoothly animate the 90° turn over `0.18s` before committing the integer state update.
+     - **Click & drag on empty background (or Right-Click drag anywhere):** Smoothly orbit camera `yaw` and `pitch`.
 4. **Verification & Git Discipline:**
-   - Every milestone must add concrete assertions to `tests/run-tests.js` using Node's built-in `assert` module.
-   - Run `node tests/run-tests.js` after every code change. Never commit failing tests.
+   - Every milestone must expand and pass `node tests/run-tests.js` using Node's built-in `assert` module before committing.
