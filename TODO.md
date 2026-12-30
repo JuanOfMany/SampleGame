@@ -18,10 +18,10 @@
 
 ## Milestone 3: Intuitive Sticker Click-and-Drag & Keyboard Controls
 - [x] Implement exact 2D point-in-polygon hit testing against rendered sticker quads on `mousedown`.
-- [ ] Implement 2D-to-3D drag axis resolution in `src/cube-math.js` (`resolveDragToMove(cubiePos, normal, screenTangentU, screenTangentV, dragDx, dragDy)`): maps the user's screen drag vector onto the two perpendicular face tangents to trigger the exact expected slice turn (`U, D, L, R, F, B, M, E, S` and primes).
-- [ ] Add move queueing so fast consecutive drags or keyboard shortcuts (`U, D, L, R, F, B` + `Shift` for prime, `Z` for Undo) execute cleanly without dropping inputs.
-- [ ] Add unit tests in `tests/run-tests.js` testing `resolveDragToMove` across multiple camera angles and sticker normals.
-- [ ] Run `node tests/run-tests.js` and check off Milestone 3.
+- [x] Implement 2D-to-3D drag axis resolution in `src/cube-math.js` (`resolveDragToMove(cubiePos, normal, screenTangentU, screenTangentV, dragDx, dragDy)`): maps the user's screen drag vector onto the two perpendicular face tangents to trigger the exact expected slice turn (`U, D, L, R, F, B, M, E, S` and primes).
+- [x] Add move queueing so fast consecutive drags or keyboard shortcuts (`U, D, L, R, F, B` + `Shift` for prime, `Z` for Undo) execute cleanly without dropping inputs.
+- [x] Add unit tests in `tests/run-tests.js` testing `resolveDragToMove` across multiple camera angles and sticker normals.
+- [x] Run `node tests/run-tests.js` and check off Milestone 3.
 
 ## Milestone 4: Scramble, Solve Flow, Timer, Undo/Redo & Synth Audio
 - [ ] Add top HUD controls: **Scramble** button (`20`-move animated scramble), **Reset** button, **Undo (`Ctrl+Z` / `Z`)** & **Redo (`Y`)** buttons, live **Move Counter**, and **Inspection/Solve Timer** (starts automatically on the first move after a scramble and stops the instant `isSolved(cube)` becomes `true`).

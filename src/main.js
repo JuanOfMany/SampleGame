@@ -12,7 +12,9 @@
       camera: app.renderer.buildCamera(),
       hover: null,      // { cubie, normal } of the hovered sticker
       activeTurn: null, // { axis, layer, dir, progress } while a slice animates
-      moveQueue: [],    // pending moves (Milestone 3)
+      moveQueue: [],    // pending { move, kind } entries (Milestone 3)
+      history: [],      // applied moves, oldest first (undo stack)
+      redoStack: [],    // undone moves, most recent last (redo stack)
       width: 0,
       height: 0,
       dpr: 1,
@@ -59,10 +61,11 @@
 
     function pump() {
       if (state.activeTurn || state.moveQueue.length === 0) return;
-      const move = state.moveQueue.shift();
-      const parsed = app.cubeMath.parseMove(move);
+      const item = state.moveQueue.shift();
+      const parsed = app.cubeMath.parseMove(item.move);
       state.activeTurn = {
-        move,
+        move: item.move,
+        kind: item.kind,
         axis: parsed.axis,
         layer: parsed.layer,
         dir: parsed.dir,
@@ -75,6 +78,16 @@
     function finishTurn() {
       const turn = state.activeTurn;
       app.cubeMath.applyMove(state.cube, turn.move);
+      // Bookkeeping depends on why the move ran:
+      //  - "forward": a new move extends the solution and invalidates redo.
+      //  - "undo": undo() already popped history and filled redoStack.
+      //  - "redo": redo() already popped redoStack; the move re-enters history.
+      if (turn.kind === "forward") {
+        state.history.push(turn.move);
+        state.redoStack.length = 0;
+      } else if (turn.kind === "redo") {
+        state.history.push(turn.move);
+      }
       state.activeTurn = null;
       pump();
     }
@@ -94,10 +107,31 @@
       if (state.activeTurn) scheduleFrame();
     }
 
-    // Queue a move ("R", "U'", "F2", ...) for animated execution.
-    function queueMove(move) {
-      state.moveQueue.push(move);
+    // Queue a move ("R", "U'", "F2", ...) for animated execution. `kind` is
+    // "forward" (drag/keyboard), "undo" or "redo"; it drives the history
+    // bookkeeping in finishTurn().
+    function queueMove(move, kind) {
+      state.moveQueue.push({ move, kind: kind || "forward" });
       pump();
+    }
+
+    // Undo / redo only run when the board is idle (nothing animating, nothing
+    // queued) so the history stacks always match the applied move sequence.
+    function idle() {
+      return !state.activeTurn && state.moveQueue.length === 0;
+    }
+
+    function undo() {
+      if (!idle() || state.history.length === 0) return;
+      const move = state.history.pop();
+      state.redoStack.push(move);
+      queueMove(app.cubeMath.invertMove(move), "undo");
+    }
+
+    function redo() {
+      if (!idle() || state.redoStack.length === 0) return;
+      const move = state.redoStack.pop();
+      queueMove(move, "redo");
     }
 
     // ---- Mouse controls (AGENTS.md section 3) ----
@@ -173,8 +207,29 @@
         return;
       }
       if (drag.mode === "sticker") {
-        // The drag is resolved into a slice turn once it passes the threshold
-        // (resolveDragToMove, next TODO item).
+        const dx = e.clientX - drag.x;
+        const dy = e.clientY - drag.y;
+        if (Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
+        // The drag passed the 12px threshold: resolve it into a slice turn.
+        // Project the sticker face's two tangent axes to screen space, then
+        // map the drag vector onto them (AGENTS.md section 3).
+        const hit = drag.hit;
+        const axes = app.cubeMath.tangentAxesOf(hit.normal);
+        const screenTangents = axes.map((a) => {
+          const v = { x: 0, y: 0, z: 0 };
+          v[a] = 1;
+          return app.renderer.screenDir(v, state.camera);
+        });
+        const move = app.cubeMath.resolveDragToMove(
+          hit.cubie.pos,
+          hit.normal,
+          screenTangents[0],
+          screenTangents[1],
+          dx,
+          dy
+        );
+        drag = null; // Consume the drag; the move is queued for animation.
+        queueMove(move);
         return;
       }
       if (drag.button !== 0 && drag.button !== 2) return;
@@ -214,6 +269,26 @@
       e.preventDefault();
     }
 
+    // ---- Keyboard controls (Milestone 3) ----
+    // U D L R F B turn the faces; holding Shift primes the move. Z (or Ctrl+Z)
+    // undoes, Y redoes. Every key press goes through the same move queue, so
+    // fast consecutive presses execute in order without dropping inputs.
+    const FACE_KEYS = { u: "U", d: "D", l: "L", r: "R", f: "F", b: "B" };
+
+    function onKeyDown(e) {
+      const key = (e.key || "").toLowerCase();
+      if (key === "z") {
+        undo();
+        return;
+      }
+      if (key === "y") {
+        redo();
+        return;
+      }
+      const base = FACE_KEYS[key];
+      if (base) queueMove(e.shiftKey ? base + "'" : base);
+    }
+
     function init() {
       resize();
       app.window.addEventListener("resize", resize);
@@ -222,10 +297,11 @@
       canvas.addEventListener("wheel", onWheel, { passive: false });
       app.window.addEventListener("mousemove", onMouseMove);
       app.window.addEventListener("mouseup", onMouseUp);
+      app.window.addEventListener("keydown", onKeyDown);
     }
 
     init();
-    return { state, resize, draw, queueMove };
+    return { state, resize, draw, queueMove, undo, redo };
   }
 
   const main = {

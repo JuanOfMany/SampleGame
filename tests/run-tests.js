@@ -12,6 +12,7 @@ const {
   projectPoint,
   cameraDirection,
   depthOf,
+  screenDir,
   rotateAroundAxis,
   buildFaces,
   pointInPolygon,
@@ -33,6 +34,8 @@ const {
   invertAlgorithm,
   invertMove,
   cloneCube,
+  tangentAxesOf,
+  resolveDragToMove,
   MOVE_DEFS,
   MOVE_BASES,
 } = cubeMath;
@@ -1276,6 +1279,279 @@ test("hover tracks the sticker under the cursor and clears on background", () =>
   // Move onto the background: hover clears and redraws again.
   win._listeners.mousemove(fakeMouseEvent(50, 50, 0));
   assert.strictEqual(game.state.hover, null, "hover clears on background");
+});
+
+// ---------- resolveDragToMove (AGENTS.md section 3 / Milestone 3) ----------
+
+// Resolve a drag on a sticker to a move, projecting the sticker face's two
+// tangent axes to screen space with the renderer's screenDir() first.
+function dragMove(camera, cubiePos, normal, dx, dy) {
+  const axes = tangentAxesOf(normal);
+  const screen = axes.map((a) => {
+    const v = { x: 0, y: 0, z: 0 };
+    v[a] = 1;
+    return screenDir(v, camera);
+  });
+  return resolveDragToMove(cubiePos, normal, screen[0], screen[1], dx, dy);
+}
+
+test("resolveDragToMove: front face drags map to E and M slices", () => {
+  const cam = buildCamera({ yaw: 0, pitch: 0 });
+  const n = { x: 0, y: 0, z: 1 };
+  const pos = { x: 0, y: 0, z: 1 };
+  assert.strictEqual(dragMove(cam, pos, n, 100, 0), "E", "right drag -> E");
+  assert.strictEqual(dragMove(cam, pos, n, 0, 100), "M", "down drag -> M");
+  assert.strictEqual(dragMove(cam, pos, n, -100, 0), "E'", "left drag -> E'");
+  assert.strictEqual(dragMove(cam, pos, n, 0, -100), "M'", "up drag -> M'");
+});
+
+test("resolveDragToMove: default camera front, right and up faces", () => {
+  const cam = buildCamera(); // yaw -0.65, pitch 0.45: sees front/right/up.
+  assert.strictEqual(dragMove(cam, { x: 0, y: 0, z: 1 }, { x: 0, y: 0, z: 1 }, 100, 0), "E");
+  assert.strictEqual(dragMove(cam, { x: 0, y: 0, z: 1 }, { x: 0, y: 0, z: 1 }, 0, 100), "M");
+  assert.strictEqual(dragMove(cam, { x: 1, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, 100, 0), "E");
+  assert.strictEqual(dragMove(cam, { x: 1, y: 0, z: 0 }, { x: 1, y: 0, z: 0 }, 0, 100), "S");
+  assert.strictEqual(dragMove(cam, { x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }, 100, 0), "S");
+  assert.strictEqual(dragMove(cam, { x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }, 0, 100), "M");
+});
+
+test("resolveDragToMove: grabbing the top layer yields U moves", () => {
+  const cam = buildCamera({ yaw: 0, pitch: 0 });
+  const n = { x: 0, y: 0, z: 1 };
+  const pos = { x: 0, y: 1, z: 1 }; // front-face cubie in the y = 1 layer.
+  assert.strictEqual(dragMove(cam, pos, n, 100, 0), "U'", "right drag -> U'");
+  assert.strictEqual(dragMove(cam, pos, n, -100, 0), "U", "left drag -> U");
+});
+
+test("resolveDragToMove: opposite drags invert and the layer matches the cubie", () => {
+  const cams = [
+    buildCamera(),
+    buildCamera({ yaw: 0, pitch: 0 }),
+    buildCamera({ yaw: 1.2, pitch: 0.3 }),
+    buildCamera({ yaw: -1.2, pitch: -0.5 }),
+  ];
+  const faces = [
+    { pos: { x: 0, y: 0, z: 1 }, n: { x: 0, y: 0, z: 1 } },
+    { pos: { x: 0, y: 0, z: -1 }, n: { x: 0, y: 0, z: -1 } },
+    { pos: { x: 1, y: 0, z: 0 }, n: { x: 1, y: 0, z: 0 } },
+    { pos: { x: -1, y: 0, z: 0 }, n: { x: -1, y: 0, z: 0 } },
+    { pos: { x: 0, y: 1, z: 0 }, n: { x: 0, y: 1, z: 0 } },
+    { pos: { x: 0, y: -1, z: 0 }, n: { x: 0, y: -1, z: 0 } },
+  ];
+  const dirs = [[100, 0], [0, 100], [-100, 0], [0, -100]];
+  for (const cam of cams) {
+    const camDir = cameraDirection(cam);
+    for (const f of faces) {
+      // Only test faces tilted toward the camera. An edge-on face (normal
+      // perpendicular to the view direction) has a tangent that projects to a
+      // point, which is ambiguous and cannot be grabbed in the real game.
+      const facing = f.n.x * camDir.x + f.n.y * camDir.y + f.n.z * camDir.z;
+      if (facing <= 0) continue;
+      for (const [dx, dy] of dirs) {
+        const m = dragMove(cam, f.pos, f.n, dx, dy);
+        const inv = dragMove(cam, f.pos, f.n, -dx, -dy);
+        assert.strictEqual(inv, invertMove(m), "opposite drag inverts " + m);
+        // The move's rotation axis is perpendicular to the sticker normal and
+        // its layer equals the grabbed cubie's coordinate on that axis.
+        const def = MOVE_DEFS[m.replace("'", "")];
+        assert.strictEqual(f.pos[def.axis], def.layer, "layer matches cubie for " + m);
+      }
+    }
+  }
+});
+
+test("dragging a sticker past the threshold queues the resolved move", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+  const pt = stickerPoint(game);
+  assert.strictEqual(game.state.activeTurn, null, "no move animating before the drag");
+  assert.strictEqual(game.state.moveQueue.length, 0, "queue empty before the drag");
+
+  // Press on the sticker, then drag well past the 12px threshold.
+  const dx = 60;
+  const dy = 30;
+  canvas._listeners.mousedown(fakeMouseEvent(pt.x, pt.y, 0));
+  win._listeners.mousemove(fakeMouseEvent(pt.x + dx, pt.y + dy, 0));
+
+  // The drag resolved into a move that is now animating (pump moved it from
+  // the queue into the active turn), and it matches resolveDragToMove.
+  assert.ok(game.state.activeTurn, "a move started animating");
+  assert.strictEqual(game.state.moveQueue.length, 0, "queue drained into the active turn");
+  const expected = dragMove(game.state.camera, pt.target.cubie.pos, pt.target.normal, dx, dy);
+  assert.strictEqual(game.state.activeTurn.move, expected, "queued move matches the drag");
+});
+
+// ---------- keyboard controls (Milestone 3) ----------
+
+// A fake keydown event. `key` is the KeyboardEvent.key string; `shiftKey`
+// marks a primed move.
+function fakeKeyEvent(key, opts) {
+  const o = opts || {};
+  return {
+    key,
+    shiftKey: !!o.shiftKey,
+    ctrlKey: !!o.ctrlKey,
+    preventDefault() {},
+  };
+}
+
+test("keyboard face keys queue the matching move, Shift primes it", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game } = makeGame(win);
+  const keys = win._listeners.keydown;
+  assert.ok(keys, "a keydown listener is registered");
+
+  // Plain keys turn the face clockwise.
+  keys(fakeKeyEvent("u"));
+  assert.strictEqual(game.state.activeTurn.move, "U");
+  win._raf(0);
+  win._raf(200); // finish U
+
+  keys(fakeKeyEvent("r"));
+  assert.strictEqual(game.state.activeTurn.move, "R");
+  win._raf(400);
+  win._raf(600);
+
+  // Shift + key primes the move.
+  keys(fakeKeyEvent("f", { shiftKey: true }));
+  assert.strictEqual(game.state.activeTurn.move, "F'");
+  win._raf(800);
+  win._raf(1000);
+
+  // Uppercase keys work the same (caps lock / shift without prime intent).
+  keys(fakeKeyEvent("D"));
+  assert.strictEqual(game.state.activeTurn.move, "D");
+  win._raf(1200);
+  win._raf(1400);
+
+  // Non-face keys are ignored.
+  keys(fakeKeyEvent("x"));
+  keys(fakeKeyEvent("Escape"));
+  assert.strictEqual(game.state.activeTurn, null, "unknown keys do nothing");
+});
+
+test("fast consecutive key presses execute in order without dropping inputs", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game } = makeGame(win);
+  const keys = win._listeners.keydown;
+
+  // Press R, U, B' in quick succession while R is still animating.
+  keys(fakeKeyEvent("r"));
+  keys(fakeKeyEvent("u"));
+  keys(fakeKeyEvent("b", { shiftKey: true }));
+  assert.strictEqual(game.state.activeTurn.move, "R");
+  assert.strictEqual(game.state.moveQueue.length, 2, "U and B' wait behind R");
+
+  // Let all three finish.
+  win._raf(0);
+  win._raf(200);
+  assert.strictEqual(game.state.activeTurn.move, "U");
+  win._raf(400);
+  win._raf(600);
+  assert.strictEqual(game.state.activeTurn.move, "B'");
+  win._raf(800);
+  win._raf(1000);
+  assert.strictEqual(game.state.activeTurn, null);
+  assert.strictEqual(game.state.moveQueue.length, 0);
+
+  // The cube matches the three moves applied in order.
+  const expected = createSolvedCube();
+  applyAlgorithm(expected, "R U B'");
+  const got = game.state.cube;
+  for (let i = 0; i < got.cubies.length; i++) {
+    assert.deepStrictEqual(got.cubies[i].pos, expected.cubies[i].pos);
+  }
+});
+
+test("Z undoes the last move and Y redoes it", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game } = makeGame(win);
+  const keys = win._listeners.keydown;
+
+  // Apply R through the keyboard.
+  keys(fakeKeyEvent("r"));
+  win._raf(0);
+  win._raf(200);
+  assert.strictEqual(isSolved(game.state.cube), false, "R applied");
+  assert.deepStrictEqual(game.state.history, ["R"]);
+
+  // Z undoes it: the inverse move animates, history empties, redo fills.
+  keys(fakeKeyEvent("z"));
+  assert.ok(game.state.activeTurn, "undo animation started");
+  assert.strictEqual(game.state.activeTurn.move, "R'", "undo runs the inverse");
+  win._raf(400);
+  win._raf(600);
+  assert.strictEqual(isSolved(game.state.cube), true, "undo restored the solved cube");
+  assert.deepStrictEqual(game.state.history, []);
+  assert.deepStrictEqual(game.state.redoStack, ["R"]);
+
+  // Y redoes it: the original move animates again.
+  keys(fakeKeyEvent("y"));
+  assert.ok(game.state.activeTurn);
+  assert.strictEqual(game.state.activeTurn.move, "R");
+  win._raf(800);
+  win._raf(1000);
+  assert.strictEqual(isSolved(game.state.cube), false, "redo re-applied R");
+  assert.deepStrictEqual(game.state.history, ["R"]);
+  assert.deepStrictEqual(game.state.redoStack, []);
+});
+
+test("a new forward move after an undo clears the redo stack", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game } = makeGame(win);
+  const keys = win._listeners.keydown;
+
+  keys(fakeKeyEvent("r"));
+  win._raf(0);
+  win._raf(200);
+  keys(fakeKeyEvent("u"));
+  win._raf(400);
+  win._raf(600);
+  keys(fakeKeyEvent("z")); // undo U
+  win._raf(800);
+  win._raf(1000);
+  assert.deepStrictEqual(game.state.redoStack, ["U"]);
+
+  // A fresh move invalidates the redo branch.
+  keys(fakeKeyEvent("f"));
+  win._raf(1200);
+  win._raf(1400);
+  assert.deepStrictEqual(game.state.redoStack, [], "redo cleared by a new move");
+  assert.deepStrictEqual(game.state.history, ["R", "F"]);
+});
+
+test("undo with an empty history and redo with an empty stack do nothing", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game } = makeGame(win);
+  const keys = win._listeners.keydown;
+
+  keys(fakeKeyEvent("z"));
+  keys(fakeKeyEvent("y"));
+  assert.strictEqual(game.state.activeTurn, null, "nothing animates");
+  assert.strictEqual(game.state.moveQueue.length, 0);
+  assert.strictEqual(isSolved(game.state.cube), true);
+});
+
+test("undo and redo are ignored while moves are still animating", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game } = makeGame(win);
+  const keys = win._listeners.keydown;
+
+  keys(fakeKeyEvent("r"));
+  keys(fakeKeyEvent("u")); // U waits behind R
+  // R is mid-animation; Z must not run yet.
+  keys(fakeKeyEvent("z"));
+  assert.strictEqual(game.state.activeTurn.move, "R", "R still animating");
+  assert.strictEqual(game.state.moveQueue.length, 1, "U still waiting, Z ignored");
+
+  // Finish R and U; the board is idle again and Z now undoes U.
+  win._raf(0);
+  win._raf(200);
+  win._raf(400);
+  win._raf(600);
+  assert.strictEqual(game.state.activeTurn, null);
+  keys(fakeKeyEvent("z"));
+  assert.strictEqual(game.state.activeTurn.move, "U'", "Z undoes the last move");
 });
 
 // ---------- Summary ----------

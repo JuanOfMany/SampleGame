@@ -91,6 +91,19 @@
     return rotatePoint(p, camera.yaw, camera.pitch).z;
   }
 
+  // Screen-space direction of a world vector, using only the camera rotation.
+  // The perspective scale is a positive constant and does not change a
+  // direction, so it is omitted. Screen Y points down, so the Y component is
+  // flipped. Returns the normalised direction, or {x:0, y:0} when the vector
+  // projects to a point (looking straight down the axis). Used to resolve
+  // sticker drags into moves (AGENTS.md section 3).
+  function screenDir(v, camera) {
+    const r = rotatePoint(v, camera.yaw, camera.pitch);
+    const len = Math.hypot(r.x, r.y);
+    if (len < 1e-9) return { x: 0, y: 0 };
+    return { x: r.x / len, y: -r.y / len };
+  }
+
   // Rotate a point or vector around a world axis by `angle` radians. Matches
   // the AGENTS.md section 2 formulas exactly at angle = +/-PI/2:
   //   X: (x,y,z) -> (x, y*c - z*s, y*s + z*c)
@@ -460,6 +473,7 @@
     projectPoint,
     cameraDirection,
     depthOf,
+    screenDir,
     rotateAroundAxis,
     faceCorners,
     buildFaces,

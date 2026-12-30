@@ -193,6 +193,74 @@
     return moves.map(invertMove).reverse().join(" ");
   }
 
+  // The two world axes perpendicular to `normal`, in a deterministic order
+  // (the ["x","y","z"] order with the normal's own axis removed). The screen
+  // tangents passed to resolveDragToMove() must be in this same order:
+  //   normal +/-X -> ["y","z"], +/-Y -> ["x","z"], +/-Z -> ["x","y"].
+  function tangentAxesOf(normal) {
+    const normalAxis = normal.x !== 0 ? "x" : normal.y !== 0 ? "y" : "z";
+    return ["x", "y", "z"].filter((a) => a !== normalAxis);
+  }
+
+  // Map a (axis, layer, dir) triple to its move name. `dir` is +1 or -1, the
+  // direction of a single 90-degree turn. Each (axis, layer) pair belongs to
+  // exactly one of the nine base moves, so this is a total function.
+  function moveNameFor(axis, layer, dir) {
+    for (const base of MOVE_BASES) {
+      const def = MOVE_DEFS[base];
+      if (def.axis === axis && def.layer === layer) {
+        return def.dir === dir ? base : base + "'";
+      }
+    }
+    throw new Error("No move for axis=" + axis + " layer=" + layer);
+  }
+
+  // Resolve a sticker drag into the move it should trigger (AGENTS.md s3).
+  //   cubiePos        the grabbed cubie's integer position {x,y,z}
+  //   normal          the sticker's unit face normal {x,y,z}
+  //   screenTangentU  screen-space projection of tangentAxesOf(normal)[0]
+  //   screenTangentV  screen-space projection of tangentAxesOf(normal)[1]
+  //   dragDx/dragDy   the drag vector in CSS pixels (screen Y points down)
+  // Steps: normalise both screen tangents, pick the one with the larger
+  // absolute dot product with the drag, flip it when that dot is negative,
+  // rotation axis = cross(normal, tangent), layer = cubiePos on that axis.
+  // Returns a move name such as "R", "U'" or "E".
+  function resolveDragToMove(cubiePos, normal, screenTangentU, screenTangentV, dragDx, dragDy) {
+    const axes = tangentAxesOf(normal);
+    const lu = Math.hypot(screenTangentU.x, screenTangentU.y) || 1;
+    const lv = Math.hypot(screenTangentV.x, screenTangentV.y) || 1;
+    const u = { x: screenTangentU.x / lu, y: screenTangentU.y / lu };
+    const v = { x: screenTangentV.x / lv, y: screenTangentV.y / lv };
+    const dotU = u.x * dragDx + u.y * dragDy;
+    const dotV = v.x * dragDx + v.y * dragDy;
+
+    let axisName;
+    let sign;
+    if (Math.abs(dotU) >= Math.abs(dotV)) {
+      axisName = axes[0];
+      sign = dotU < 0 ? -1 : 1;
+    } else {
+      axisName = axes[1];
+      sign = dotV < 0 ? -1 : 1;
+    }
+
+    // The chosen world tangent, flipped to match the drag direction.
+    const t = { x: 0, y: 0, z: 0 };
+    t[axisName] = sign;
+
+    // Rotation axis = cross(normal, tangent). Exactly one component is +/-1.
+    const rx = normal.y * t.z - normal.z * t.y;
+    const ry = normal.z * t.x - normal.x * t.z;
+    const rz = normal.x * t.y - normal.y * t.x;
+    let rotAxis;
+    let dir;
+    if (rx !== 0) { rotAxis = "x"; dir = rx; }
+    else if (ry !== 0) { rotAxis = "y"; dir = ry; }
+    else { rotAxis = "z"; dir = rz; }
+
+    return moveNameFor(rotAxis, cubiePos[rotAxis], dir);
+  }
+
   const api = {
     MOVE_DEFS,
     MOVE_BASES,
@@ -207,6 +275,8 @@
     generateScramble,
     invertMove,
     invertAlgorithm,
+    tangentAxesOf,
+    resolveDragToMove,
   };
 
   if (typeof window !== "undefined") {
