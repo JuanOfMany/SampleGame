@@ -4,11 +4,15 @@
 
 const assert = require("assert");
 const cubeMath = require("../src/cube-math.js");
+const CONFIG = require("../src/config.js");
 const renderer = require("../src/renderer.js");
 const {
   buildCamera,
   rotatePoint,
   projectPoint,
+  cameraDirection,
+  depthOf,
+  buildFaces,
 } = renderer;
 const {
   createSolvedCube,
@@ -322,6 +326,126 @@ test("projectPoint keeps the whole solved cube in front of the camera", () => {
           assert.ok(s.depth > 0);
         }
       }
+    }
+  }
+});
+
+// ---------- buildFaces (renderer.js) ----------
+
+test("cameraDirection points from the cube centre toward the camera", () => {
+  const cam = buildCamera({ yaw: 0, pitch: 0 });
+  const d = cameraDirection(cam);
+  assert.ok(Math.abs(d.x) < 1e-9);
+  assert.ok(Math.abs(d.y) < 1e-9);
+  assert.ok(Math.abs(d.z - 1) < 1e-9, "front-facing camera looks down +Z");
+});
+
+test("buildFaces shows 27 stickers for a solved cube at the default camera", () => {
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  const faces = buildFaces(cube, cam);
+  const stickers = faces.filter((f) => f.kind === "sticker");
+  assert.strictEqual(stickers.length, 27, "expected 27 visible stickers");
+});
+
+test("buildFaces emits every sticker right after its own dark face", () => {
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  const faces = buildFaces(cube, cam);
+  for (let i = 0; i < faces.length; i++) {
+    const f = faces[i];
+    if (f.kind !== "sticker") continue;
+    assert.ok(i > 0, "sticker must follow a face");
+    const prev = faces[i - 1];
+    assert.strictEqual(prev.kind, "face");
+    assert.strictEqual(prev.cubie, f.cubie, "sticker follows its own cubie");
+    assert.deepStrictEqual(prev.normal, f.normal, "sticker follows its own face");
+  }
+});
+
+test("buildFaces skips faces pointing away from the camera", () => {
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  const camDir = cameraDirection(cam);
+  const faces = buildFaces(cube, cam);
+  for (const f of faces) {
+    const dot =
+      f.normal.x * camDir.x + f.normal.y * camDir.y + f.normal.z * camDir.z;
+    assert.ok(dot > 0, "emitted face points away from the camera: " + JSON.stringify(f.normal));
+  }
+});
+
+test("buildFaces draws slabs farthest to nearest", () => {
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  const camDir = cameraDirection(cam);
+  // Slab axis is the axis the camera looks along most.
+  const axes = ["x", "y", "z"];
+  let slabAxis = axes[0];
+  for (const a of axes) {
+    if (Math.abs(camDir[a]) > Math.abs(camDir[slabAxis])) slabAxis = a;
+  }
+  assert.strictEqual(slabAxis, "z", "default camera looks mostly along Z");
+
+  const faces = buildFaces(cube, cam);
+  // First occurrence order of slab coordinates must be -1, 0, 1.
+  const seen = [];
+  for (const f of faces) {
+    const k = f.cubie.pos[slabAxis];
+    if (seen[seen.length - 1] !== k) seen.push(k);
+  }
+  assert.deepStrictEqual(seen, [-1, 0, 1], "slabs must draw farthest to nearest");
+});
+
+test("buildFaces cubies within a slab are farthest to nearest", () => {
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  const camDir = cameraDirection(cam);
+  let slabAxis = "x";
+  for (const a of ["x", "y", "z"]) {
+    if (Math.abs(camDir[a]) > Math.abs(camDir[slabAxis])) slabAxis = a;
+  }
+  const faces = buildFaces(cube, cam);
+  // Within each slab, the first appearance of each cubie must have
+  // non-decreasing camera-space depth (farther cubies have smaller z).
+  let currentSlab = null;
+  let lastCubie = null;
+  let lastDepth = -Infinity;
+  for (const f of faces) {
+    if (f.kind !== "face") continue;
+    const k = f.cubie.pos[slabAxis];
+    const key = f.cubie.pos.x + "," + f.cubie.pos.y + "," + f.cubie.pos.z;
+    if (k !== currentSlab) {
+      currentSlab = k;
+      lastCubie = null;
+      lastDepth = -Infinity;
+    }
+    if (key === lastCubie) continue; // already checked this cubie
+    lastCubie = key;
+    const d = depthOf(f.cubie.pos, cam);
+    assert.ok(
+      d >= lastDepth,
+      "cubies within a slab must be drawn farthest to nearest"
+    );
+    lastDepth = d;
+  }
+});
+
+test("buildFaces returns one dark face per camera-facing cubie normal", () => {
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  const faces = buildFaces(cube, cam);
+  const faceCount = faces.filter((f) => f.kind === "face").length;
+  // 3 visible outer faces * 9 cubies = 27, plus camera-facing inner faces
+  // that get overdrawn. At minimum the 27 outer ones must be present.
+  assert.ok(faceCount >= 27, "expected at least 27 dark faces, got " + faceCount);
+  // Every sticker color must be one of the six face colors.
+  const valid = new Set(Object.values(CONFIG.FACE_COLORS));
+  for (const f of faces) {
+    if (f.kind === "sticker") {
+      assert.ok(valid.has(f.color), "unexpected sticker color " + f.color);
+    } else {
+      assert.strictEqual(f.color, CONFIG.BODY_COLOR);
     }
   }
 });

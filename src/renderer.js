@@ -59,10 +59,150 @@
     };
   }
 
+  // ---- Face building (AGENTS.md section 4) ----
+
+  // Cubie geometry: bodies are 0.96 units wide, stickers 0.84 units wide.
+  const CUBIE_HALF = 0.48;
+  const STICKER_HALF = 0.42;
+
+  // The six outward face normals, right-handed per AGENTS.md section 2.
+  const NORMALS = [
+    { x: 1, y: 0, z: 0 },
+    { x: -1, y: 0, z: 0 },
+    { x: 0, y: 1, z: 0 },
+    { x: 0, y: -1, z: 0 },
+    { x: 0, y: 0, z: 1 },
+    { x: 0, y: 0, z: -1 },
+  ];
+
+  // World-space direction from the cube centre toward the camera. This is the
+  // inverse rotation of the camera-space +Z axis, i.e. Ry(-yaw) * Rx(-pitch).
+  function cameraDirection(camera) {
+    const cp = Math.cos(camera.pitch);
+    return {
+      x: -cp * Math.sin(camera.yaw) + 0,
+      y: Math.sin(camera.pitch) + 0,
+      z: cp * Math.cos(camera.yaw) + 0,
+    };
+  }
+
+  // Camera-space z of a world point. Larger means closer to the camera.
+  function depthOf(p, camera) {
+    return rotatePoint(p, camera.yaw, camera.pitch).z;
+  }
+
+  // Four corners of a square face centred at `center`, facing `normal`,
+  // with half-width `half`. The two tangent axes of the normal are used.
+  function faceCorners(center, normal, half) {
+    const axes = ["x", "y", "z"];
+    const normalAxis =
+      normal.x !== 0 ? "x" : normal.y !== 0 ? "y" : "z";
+    const tangents = axes.filter((a) => a !== normalAxis);
+    const corners = [];
+    for (const [su, sv] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      const c = { x: center.x, y: center.y, z: center.z };
+      c[tangents[0]] += su * half;
+      c[tangents[1]] += sv * half;
+      corners.push(c);
+    }
+    return corners;
+  }
+
+  // Build the ordered draw list for a cube. The cube is split into 3 slabs
+  // along the axis most aligned with the view direction; slabs are drawn
+  // farthest to nearest, and cubies within a slab farthest to nearest.
+  // Each camera-facing cubie face is emitted as a dark body quad, with its
+  // sticker quad immediately after it. Faces pointing away are skipped.
+  function buildFaces(cube, camera) {
+    const camDir = cameraDirection(camera);
+
+    // Slab axis: whichever world axis the camera looks along most.
+    const axes = ["x", "y", "z"];
+    let slabAxis = axes[0];
+    for (const a of axes) {
+      if (Math.abs(camDir[a]) > Math.abs(camDir[slabAxis])) slabAxis = a;
+    }
+
+    // Group cubies into slabs by their coordinate on the slab axis.
+    const slabs = new Map();
+    for (const k of [-1, 0, 1]) slabs.set(k, []);
+    for (const cubie of cube.cubies) {
+      slabs.get(cubie.pos[slabAxis]).push(cubie);
+    }
+
+    // Order slabs farthest to nearest: the slab centre is `k` units along the
+    // axis, so its camera-space z is k * camDir[axis]; smaller z = farther.
+    const slabOrder = [-1, 0, 1].sort(
+      (a, b) => a * camDir[slabAxis] - b * camDir[slabAxis]
+    );
+
+    const faces = [];
+    for (const k of slabOrder) {
+      const cubies = slabs.get(k);
+      // Farthest cubie first inside the slab.
+      cubies.sort(
+        (a, b) => depthOf(a.pos, camera) - depthOf(b.pos, camera)
+      );
+      for (const cubie of cubies) {
+        for (const normal of NORMALS) {
+          // Skip faces pointing away from the camera.
+          const dot =
+            normal.x * camDir.x + normal.y * camDir.y + normal.z * camDir.z;
+          if (dot <= 0) continue;
+
+          const center = {
+            x: cubie.pos.x + normal.x * CUBIE_HALF,
+            y: cubie.pos.y + normal.y * CUBIE_HALF,
+            z: cubie.pos.z + normal.z * CUBIE_HALF,
+          };
+          const depth = depthOf(center, camera);
+
+          // Dark body face.
+          faces.push({
+            kind: "face",
+            cubie,
+            normal,
+            center,
+            corners: faceCorners(center, normal, CUBIE_HALF),
+            color: CONFIG.BODY_COLOR,
+            depth,
+          });
+
+          // Sticker immediately after its own dark face, never sorted apart.
+          const sticker = cubie.stickers.find(
+            (s) =>
+              s.normal.x === normal.x &&
+              s.normal.y === normal.y &&
+              s.normal.z === normal.z
+          );
+          if (sticker) {
+            faces.push({
+              kind: "sticker",
+              cubie,
+              normal,
+              center,
+              corners: faceCorners(center, normal, STICKER_HALF),
+              color: sticker.color,
+              depth,
+            });
+          }
+        }
+      }
+    }
+    return faces;
+  }
+
   const api = {
     buildCamera,
     rotatePoint,
     projectPoint,
+    cameraDirection,
+    depthOf,
+    faceCorners,
+    buildFaces,
+    CUBIE_HALF,
+    STICKER_HALF,
+    NORMALS,
   };
 
   if (typeof window !== "undefined") {
