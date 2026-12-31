@@ -1612,6 +1612,9 @@ function fakeKeyEvent(key, opts) {
     key,
     shiftKey: !!o.shiftKey,
     ctrlKey: !!o.ctrlKey,
+    altKey: !!o.altKey,
+    metaKey: !!o.metaKey,
+    repeat: !!o.repeat,
     preventDefault() {},
   };
 }
@@ -1682,6 +1685,43 @@ test("fast consecutive key presses execute in order without dropping inputs", ()
   for (let i = 0; i < got.cubies.length; i++) {
     assert.deepStrictEqual(got.cubies[i].pos, expected.cubies[i].pos);
   }
+});
+
+test("keyboard: repeat, alt, meta and non-undo ctrl combos are ignored", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game } = makeGame(win);
+  const keys = win._listeners.keydown;
+
+  // Holding a key down (auto-repeat) must not queue extra moves.
+  keys(fakeKeyEvent("r"));
+  assert.strictEqual(game.state.activeTurn.move, "R");
+  keys(fakeKeyEvent("r", { repeat: true }));
+  assert.strictEqual(game.state.moveQueue.length, 0, "repeat ignored");
+
+  // Land R, then alt/meta combos are ignored entirely.
+  win._raf(0);
+  win._raf(200);
+  assert.strictEqual(game.state.activeTurn, null);
+  keys(fakeKeyEvent("u", { altKey: true }));
+  keys(fakeKeyEvent("d", { metaKey: true }));
+  assert.strictEqual(game.state.activeTurn, null, "alt/meta combos ignored");
+  assert.strictEqual(game.state.moveQueue.length, 0);
+
+  // Ctrl+Z still undoes.
+  keys(fakeKeyEvent("r"));
+  win._raf(220);
+  win._raf(420);
+  assert.strictEqual(game.state.activeTurn, null);
+  keys(fakeKeyEvent("z", { ctrlKey: true }));
+  assert.strictEqual(game.state.activeTurn.move, "R'", "Ctrl+Z undoes");
+
+  // Any other Ctrl combo is a browser/OS shortcut and must not turn the cube.
+  win._raf(440);
+  win._raf(640);
+  assert.strictEqual(game.state.activeTurn, null);
+  keys(fakeKeyEvent("r", { ctrlKey: true }));
+  assert.strictEqual(game.state.activeTurn, null, "Ctrl+R ignored");
+  assert.strictEqual(game.state.moveQueue.length, 0);
 });
 
 test("Z undoes the last move and Y redoes it", () => {

@@ -710,7 +710,12 @@
     const FACE_KEYS = { u: "U", d: "D", l: "L", r: "R", f: "F", b: "B" };
 
     function onKeyDown(e) {
+      // Ignore auto-repeat (holding a key down) and any Alt/Meta combo. Ctrl
+      // is only allowed for Ctrl+Z (undo); every other Ctrl combo is a
+      // browser/OS shortcut and must not reach the game.
+      if (e.repeat || e.altKey || e.metaKey) return;
       const key = (e.key || "").toLowerCase();
+      if (e.ctrlKey && key !== "z") return;
       if (key === "m") {
         toggleMute();
         return;
