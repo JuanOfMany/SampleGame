@@ -66,6 +66,15 @@
     }
   }
 
+  // iOS/Safari keep the AudioContext suspended until a direct user gesture.
+  // unlock() is called from pointerdown/keydown/click handlers: it creates
+  // the context (unless the game is muted) and resumes it if suspended.
+  function unlock() {
+    if (loadMuted()) return;
+    const ac = getCtx();
+    if (ac) resumeCtx();
+  }
+
   // ---- Sound primitives ----
 
   // One short enveloped tone. `opts` = { type, freq, gain, attack, decay,
@@ -146,6 +155,7 @@
     playTurn,
     playScramble,
     playSolve,
+    unlock,
     setMuted(value) {
       muted = !!value;
       saveMuted();

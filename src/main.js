@@ -122,6 +122,24 @@
       if (timerEl) timerEl.textContent = formatTime(timerElapsedMs());
     }
 
+    // ---- Audio unlock (iOS/Safari gesture requirement) ----
+    // Browsers only start audio from a direct user gesture, so every
+    // pointerdown, keydown and button click calls unlock() first. The audio
+    // module is optional: a page without it simply stays silent.
+    function unlockAudio() {
+      if (app.audio && typeof app.audio.unlock === "function") {
+        app.audio.unlock();
+      }
+    }
+
+    // Wrap a button click handler so the click unlocks audio before running.
+    function clickUnlock(fn) {
+      return function (e) {
+        unlockAudio();
+        fn(e);
+      };
+    }
+
     // ---- Mute toggle (Milestone 4) ----
     // The M key and the Sound button flip state.muted; the audio module keeps
     // the actual mute flag and persists it to localStorage.
@@ -648,6 +666,7 @@
 
     function onPointerDown(e) {
       e.preventDefault();
+      unlockAudio();
       if (typeof canvas.setPointerCapture === "function") {
         canvas.setPointerCapture(e.pointerId);
       }
@@ -820,6 +839,9 @@
     const FACE_KEYS = { u: "U", d: "D", l: "L", r: "R", f: "F", b: "B" };
 
     function onKeyDown(e) {
+      // Any key press counts as a user gesture: unlock audio before the
+      // repeat/shortcut filters below, even for keys the game ignores.
+      unlockAudio();
       // Ignore auto-repeat (holding a key down) and any Alt/Meta combo. Ctrl
       // is only allowed for Ctrl+Z (undo); every other Ctrl combo is a
       // browser/OS shortcut and must not reach the game.
@@ -862,11 +884,11 @@
       const btnReset = app.document.getElementById("btn-reset");
       const btnUndo = app.document.getElementById("btn-undo");
       const btnRedo = app.document.getElementById("btn-redo");
-      if (btnScramble) btnScramble.addEventListener("click", scramble);
-      if (btnReset) btnReset.addEventListener("click", reset);
-      if (btnUndo) btnUndo.addEventListener("click", undo);
-      if (btnRedo) btnRedo.addEventListener("click", redo);
-      if (muteBtnEl) muteBtnEl.addEventListener("click", toggleMute);
+      if (btnScramble) btnScramble.addEventListener("click", clickUnlock(scramble));
+      if (btnReset) btnReset.addEventListener("click", clickUnlock(reset));
+      if (btnUndo) btnUndo.addEventListener("click", clickUnlock(undo));
+      if (btnRedo) btnRedo.addEventListener("click", clickUnlock(redo));
+      if (muteBtnEl) muteBtnEl.addEventListener("click", clickUnlock(toggleMute));
 
       // Milestone 5 UI: solved summary modal, help popover, net mini-map.
       // Every element stays optional, exactly like the HUD above.
@@ -879,18 +901,18 @@
       const btnModalScramble = app.document.getElementById("btn-modal-scramble");
       const btnModalClose = app.document.getElementById("btn-modal-close");
       if (btnModalScramble) {
-        btnModalScramble.addEventListener("click", () => {
+        btnModalScramble.addEventListener("click", clickUnlock(() => {
           hideSolvedModal();
           scramble();
-        });
+        }));
       }
-      if (btnModalClose) btnModalClose.addEventListener("click", hideSolvedModal);
+      if (btnModalClose) btnModalClose.addEventListener("click", clickUnlock(hideSolvedModal));
 
       helpPopoverEl = app.document.getElementById("help-popover");
       const btnHelp = app.document.getElementById("btn-help");
       const btnHelpClose = app.document.getElementById("btn-help-close");
-      if (btnHelp) btnHelp.addEventListener("click", toggleHelp);
-      if (btnHelpClose) btnHelpClose.addEventListener("click", closeHelp);
+      if (btnHelp) btnHelp.addEventListener("click", clickUnlock(toggleHelp));
+      if (btnHelpClose) btnHelpClose.addEventListener("click", clickUnlock(closeHelp));
 
       miniMapEl = app.document.getElementById("mini-map");
       miniMapCanvasEl = app.document.getElementById("mini-map-canvas");
@@ -899,8 +921,8 @@
       }
       const btnMiniToggle = app.document.getElementById("btn-mini-toggle");
       const btnMiniClose = app.document.getElementById("btn-mini-close");
-      if (btnMiniToggle) btnMiniToggle.addEventListener("click", toggleMiniMap);
-      if (btnMiniClose) btnMiniClose.addEventListener("click", closeMiniMap);
+      if (btnMiniToggle) btnMiniToggle.addEventListener("click", clickUnlock(toggleMiniMap));
+      if (btnMiniClose) btnMiniClose.addEventListener("click", clickUnlock(closeMiniMap));
 
       // Restore the persisted mute flag, if any.
       if (app.audio && typeof app.audio.isMuted === "function" && app.audio.isMuted()) {

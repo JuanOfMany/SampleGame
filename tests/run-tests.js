@@ -1107,6 +1107,7 @@ function makeGame(win) {
     playTurn() { fakeAudio._calls.push("turn"); },
     playScramble() { fakeAudio._calls.push("scramble"); },
     playSolve() { fakeAudio._calls.push("solve"); },
+    unlock() { fakeAudio._calls.push("unlock"); },
     setMuted(v) { fakeAudio._muted = !!v; },
     isMuted() { return !!fakeAudio._muted; },
   };
@@ -1810,6 +1811,34 @@ test("hover highlight only follows mouse pointers, never touch", () => {
   touchUp(win, 2);
 });
 
+test("pointerdown, keydown and button clicks unlock audio", () => {
+  const win = makeFakeWindowWithRaf();
+  const { canvas, hud, audio: fakeAudio } = makeGame(win);
+  fakeAudio._calls.length = 0;
+
+  // A pointer press on the canvas unlocks audio, sticker hit or not.
+  canvas._listeners.pointerdown(fakePointerEvent(400, 300, { pointerType: "mouse" }));
+  assert.ok(fakeAudio._calls.includes("unlock"), "pointerdown unlocks audio");
+  win._listeners.pointerup(fakePointerEvent(400, 300, { pointerType: "mouse" }));
+
+  // Any key press unlocks audio, even keys the game itself ignores.
+  fakeAudio._calls.length = 0;
+  win._listeners.keydown(fakeKeyEvent("Escape"));
+  assert.ok(fakeAudio._calls.includes("unlock"), "keydown unlocks audio");
+
+  // Every HUD button unlocks audio when clicked.
+  const buttonIds = [
+    "btn-scramble", "btn-reset", "btn-undo", "btn-redo", "btn-mute",
+    "btn-modal-scramble", "btn-modal-close", "btn-help", "btn-help-close",
+    "btn-mini-toggle", "btn-mini-close",
+  ];
+  for (const id of buttonIds) {
+    fakeAudio._calls.length = 0;
+    hud[id].click();
+    assert.ok(fakeAudio._calls.includes("unlock"), id + " click unlocks audio");
+  }
+});
+
 // ---------- keyboard controls (Milestone 3) ----------
 
 // A fake keydown event. `key` is the KeyboardEvent.key string; `shiftKey`
@@ -2325,6 +2354,77 @@ test("audio: playTurn and friends are safe with no AudioContext (Node)", () => {
   audio.playSolve();
   audio.init({});
   assert.strictEqual(audio.isMuted(), false);
+});
+
+// ---------- Audio unlock (iOS requires a direct user gesture) ----------
+
+// A fresh copy of the audio module: the shared instance caches its
+// AudioContext and mute flag at module level, so unlock tests need an
+// isolated instance that starts with no context.
+function freshAudio() {
+  const path = require.resolve("../src/audio.js");
+  delete require.cache[path];
+  return require(path);
+}
+
+test("audio: unlock() creates and resumes the AudioContext when unmuted", () => {
+  const fresh = freshAudio();
+  let constructed = 0;
+  let resumed = 0;
+  class FakeAudioContext {
+    constructor() {
+      constructed++;
+      this.state = "suspended";
+      this.currentTime = 0;
+      this.destination = {};
+    }
+    resume() {
+      resumed++;
+      this.state = "running";
+    }
+  }
+  const saved = global.AudioContext;
+  global.AudioContext = FakeAudioContext;
+  try {
+    fresh.unlock();
+    assert.strictEqual(constructed, 1, "unlock created an AudioContext");
+    assert.strictEqual(resumed, 1, "unlock resumed the suspended context");
+
+    // A second unlock reuses the running context: no new construction and
+    // no resume call.
+    fresh.unlock();
+    assert.strictEqual(constructed, 1, "unlock reuses the existing context");
+    assert.strictEqual(resumed, 1, "no resume once the context is running");
+  } finally {
+    if (saved === undefined) delete global.AudioContext;
+    else global.AudioContext = saved;
+  }
+});
+
+test("audio: unlock() is a no-op while muted", () => {
+  const fresh = freshAudio();
+  let constructed = 0;
+  class FakeAudioContext {
+    constructor() {
+      constructed++;
+      this.state = "suspended";
+    }
+    resume() {}
+  }
+  const saved = global.AudioContext;
+  global.AudioContext = FakeAudioContext;
+  try {
+    fresh.setMuted(true);
+    fresh.unlock();
+    assert.strictEqual(constructed, 0, "no context created while muted");
+
+    fresh.setMuted(false);
+    fresh.unlock();
+    assert.strictEqual(constructed, 1, "context created after unmuting");
+  } finally {
+    if (saved === undefined) delete global.AudioContext;
+    else global.AudioContext = saved;
+  }
 });
 
 // ---------- Milestone 5: 2D net mini-map + help popover ----------
