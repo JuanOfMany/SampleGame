@@ -383,16 +383,20 @@
   }
 
   // Return a copy of the camera whose fov makes the idle cube fill about 60%
-  // of the shorter canvas side. The fit is computed from the DEFAULT camera
-  // orientation and distance, so the fov depends only on the canvas size and
-  // stays fixed while the player orbits or zooms. That is what makes wheel
-  // zoom work: scaling camera.distance really changes the projected size
-  // instead of being cancelled out by a re-fit that shrinks the fov. Projected
-  // extent scales linearly with fov, so one pass over the 8 corners gives the
-  // exact factor.
+  // of the shorter canvas side — or 85% of the width on narrow portrait
+  // screens (width < 600 and height > width), where 60% of the shorter side
+  // would leave the cube tiny on a tall phone display. The fit is computed
+  // from the DEFAULT camera orientation and distance, so the fov depends only
+  // on the canvas size and stays fixed while the player orbits or zooms. That
+  // is what makes wheel zoom work: scaling camera.distance really changes the
+  // projected size instead of being cancelled out by a re-fit that shrinks
+  // the fov. Projected extent scales linearly with fov, so one pass over the
+  // 8 corners gives the exact factor.
   function fitCamera(camera, width, height) {
     const def = buildCamera();
-    const minSide = Math.min(width, height);
+    const portrait = width < 600 && height > width;
+    const fitSide = portrait ? width : Math.min(width, height);
+    const fitFraction = portrait ? 0.425 : 0.3; // half-extent, in px
     let maxRatio = 0;
     for (const c of CUBE_CORNERS) {
       const r = rotatePoint(c, def.yaw, def.pitch);
@@ -405,7 +409,7 @@
       );
     }
     if (maxRatio <= 0) return Object.assign({}, camera);
-    return Object.assign({}, camera, { fov: (0.3 * minSide) / maxRatio });
+    return Object.assign({}, camera, { fov: (fitFraction * fitSide) / maxRatio });
   }
 
   // Trace a rounded-corner path through 4 screen points. Corners are cut by

@@ -738,6 +738,55 @@ test("fitCamera scales fov with canvas size", () => {
   );
 });
 
+test("fitCamera fills 85% of the width on narrow portrait screens", () => {
+  const cam = buildCamera();
+  // A phone in portrait: width < 600 and height > width. The cube should
+  // fill about 85% of the WIDTH (not 60% of the shorter side, which would
+  // leave it tiny on a tall screen).
+  const width = 375;
+  const height = 812;
+  const fitted = fitCamera(cam, width, height);
+  let maxDev = 0;
+  for (const c of CUBE_CORNERS) {
+    const s = projectPoint(c, fitted, width, height);
+    assert.ok(s !== null, "corner must stay in front of the camera");
+    maxDev = Math.max(maxDev, Math.abs(s.x - width / 2), Math.abs(s.y - height / 2));
+  }
+  const target = 0.425 * width; // 85% of width / 2
+  assert.ok(
+    Math.abs(maxDev - target) < target * 0.02,
+    "portrait cube extent " + maxDev + " should be about " + target
+  );
+});
+
+test("fitCamera keeps 60% of the shorter side outside portrait", () => {
+  const cam = buildCamera();
+  // Wide-but-short (width >= 600): unchanged 60% rule.
+  const wide = fitCamera(cam, 800, 400);
+  let maxDev = 0;
+  for (const c of CUBE_CORNERS) {
+    const s = projectPoint(c, wide, 800, 400);
+    maxDev = Math.max(maxDev, Math.abs(s.x - 400), Math.abs(s.y - 200));
+  }
+  const target = 0.3 * 400;
+  assert.ok(
+    Math.abs(maxDev - target) < target * 0.02,
+    "wide canvas extent " + maxDev + " should be about " + target
+  );
+
+  // Narrow-but-landscape (width < 600 but height <= width): also unchanged.
+  const squat = fitCamera(cam, 500, 400);
+  maxDev = 0;
+  for (const c of CUBE_CORNERS) {
+    const s = projectPoint(c, squat, 500, 400);
+    maxDev = Math.max(maxDev, Math.abs(s.x - 250), Math.abs(s.y - 200));
+  }
+  assert.ok(
+    Math.abs(maxDev - target) < target * 0.02,
+    "short landscape extent " + maxDev + " should be about " + target
+  );
+});
+
 test("a smaller camera distance makes the cube project larger (zoom)", () => {
   const cam = fitCamera(buildCamera(), 800, 600);
   // The fit is fixed per canvas size, so zooming must not change the fov.
