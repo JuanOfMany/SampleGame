@@ -453,11 +453,22 @@
       }
     }
 
+    // True while a scramble is playing: one of its moves is animating or
+    // still queued. Player input is ignored for the duration.
+    function scramblePlaying() {
+      return (
+        (state.activeTurn !== null && state.activeTurn.kind === "scramble") ||
+        state.moveQueue.some((q) => q.kind === "scramble")
+      );
+    }
+
     // Queue a move ("R", "U'", "F2", ...) for animated execution. `kind` is
     // "forward" (drag/keyboard), "undo" or "redo"; it drives the history
     // bookkeeping in finishTurn().
     function queueMove(move, kind) {
       const k = kind || "forward";
+      // Player input is ignored while the scramble plays.
+      if (scramblePlaying()) return;
       // A new player move dismisses the solved summary: the player is solving
       // again, so the modal would only be in the way.
       if (k === "forward") {
@@ -476,14 +487,14 @@
     }
 
     function undo() {
-      if (!idle() || state.history.length === 0) return;
+      if (scramblePlaying() || !idle() || state.history.length === 0) return;
       const move = state.history.pop();
       state.redoStack.push(move);
       queueMove(app.cubeMath.invertMove(move), "undo");
     }
 
     function redo() {
-      if (!idle() || state.redoStack.length === 0) return;
+      if (scramblePlaying() || !idle() || state.redoStack.length === 0) return;
       const move = state.redoStack.pop();
       queueMove(move, "redo");
     }

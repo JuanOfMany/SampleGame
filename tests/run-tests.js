@@ -1168,6 +1168,39 @@ test("queued moves run one after another without dropping inputs", () => {
   }
 });
 
+test("player moves, undo and redo are ignored while a scramble plays", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game } = makeGame(win);
+
+  game.scramble();
+  // Scramble is playing: first move animating, 19 still queued.
+  assert.strictEqual(game.state.activeTurn.kind, "scramble");
+  assert.strictEqual(game.state.moveQueue.length, 19);
+  const queuedBefore = game.state.moveQueue.map((q) => q.move);
+
+  // Player input during the scramble must be ignored entirely.
+  game.queueMove("R", "forward");
+  game.undo();
+  game.redo();
+  assert.strictEqual(game.state.moveQueue.length, 19, "no extra moves queued");
+  assert.deepStrictEqual(
+    game.state.moveQueue.map((q) => q.move),
+    queuedBefore,
+    "scramble queue unchanged"
+  );
+  assert.strictEqual(game.state.activeTurn.kind, "scramble", "scramble still playing");
+  assert.strictEqual(game.state.history.length, 0, "history untouched");
+  assert.strictEqual(game.state.moves, 0, "move counter untouched");
+  assert.strictEqual(game.state.timer.running, false, "timer not started");
+
+  // Once the scramble finishes, input works again.
+  rafAt(win, 0);
+  for (let t = 20; t <= 5000; t += 20) rafAt(win, t);
+  assert.strictEqual(game.state.timer.armed, true, "scramble finished, timer armed");
+  game.queueMove("R", "forward");
+  assert.strictEqual(game.state.activeTurn.move, "R", "moves accepted after scramble");
+});
+
 test("double moves animate with dir +/-2 and land on the doubled state", () => {
   const win = makeFakeWindowWithRaf();
   const { game } = makeGame(win);
