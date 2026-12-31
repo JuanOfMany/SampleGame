@@ -921,7 +921,7 @@ const main = require("../src/main.js");
 
 // A fake canvas element: records its backing-store size, serves a fake 2D
 // context, reports a CSS-pixel bounding rect the test can change, and captures
-// event listeners so tests can dispatch synthetic mouse events.
+// event listeners so tests can dispatch synthetic pointer events.
 function makeFakeCanvas(width, height) {
   const canvas = {
     width: 0,
@@ -929,6 +929,8 @@ function makeFakeCanvas(width, height) {
     _rect: { left: 0, top: 0, width, height },
     _ctx: makeFakeCtx(),
     _listeners: {},
+    // Pointers "captured" via setPointerCapture, in call order.
+    _captured: [],
     getContext() {
       return canvas._ctx;
     },
@@ -937,6 +939,9 @@ function makeFakeCanvas(width, height) {
     },
     addEventListener(type, fn) {
       canvas._listeners[type] = fn;
+    },
+    setPointerCapture(id) {
+      canvas._captured.push(id);
     },
   };
   return canvas;
@@ -1276,11 +1281,16 @@ test("animation draws intermediate frames to the canvas", () => {
 const ORBIT_SPEED = 0.006;
 const ZOOM_STEP = 1.1;
 
-function fakeMouseEvent(x, y, button) {
+// A fake PointerEvent. `button` follows the PointerEvent convention (0 = left,
+// 2 = right); `pointerId` and `pointerType` identify the pointer.
+function fakePointerEvent(x, y, opts) {
+  const o = opts || {};
   return {
     clientX: x,
     clientY: y,
-    button: button || 0,
+    button: o.button || 0,
+    pointerId: o.pointerId === undefined ? 1 : o.pointerId,
+    pointerType: o.pointerType || "mouse",
     prevented: false,
     preventDefault() {
       this.prevented = true;
@@ -1305,8 +1315,8 @@ test("left-drag on the background orbits the camera and redraws", () => {
   const pitch0 = game.state.camera.pitch;
   const clears0 = canvas._ctx.clearRects;
 
-  canvas._listeners.mousedown(fakeMouseEvent(100, 100, 0));
-  win._listeners.mousemove(fakeMouseEvent(160, 130, 0));
+  canvas._listeners.pointerdown(fakePointerEvent(100, 100, 0));
+  win._listeners.pointermove(fakePointerEvent(160, 130, 0));
 
   assert.ok(
     Math.abs(game.state.camera.yaw - (yaw0 + 60 * ORBIT_SPEED)) < 1e-9,
@@ -1324,14 +1334,14 @@ test("right-drag orbits the camera and the context menu is suppressed", () => {
   const { game, canvas } = makeGame(win);
   const yaw0 = game.state.camera.yaw;
 
-  canvas._listeners.mousedown(fakeMouseEvent(200, 200, 2));
-  win._listeners.mousemove(fakeMouseEvent(140, 200, 2));
+  canvas._listeners.pointerdown(fakePointerEvent(200, 200, { button: 2 }));
+  win._listeners.pointermove(fakePointerEvent(140, 200, { button: 2 }));
   assert.ok(
     Math.abs(game.state.camera.yaw - (yaw0 - 60 * ORBIT_SPEED)) < 1e-9,
     "right-drag orbits too"
   );
 
-  const menu = fakeMouseEvent(0, 0, 0);
+  const menu = fakePointerEvent(0, 0, 0);
   canvas._listeners.contextmenu(menu);
   assert.ok(menu.prevented, "contextmenu default is prevented");
 });
@@ -1342,40 +1352,40 @@ test("orbit pitch is clamped to the configured range", () => {
   const { minPitch, maxPitch } = CONFIG.CAMERA;
 
   // Drag far down: pitch pins at maxPitch and stays there.
-  canvas._listeners.mousedown(fakeMouseEvent(100, 100, 0));
-  win._listeners.mousemove(fakeMouseEvent(100, 1100, 0));
+  canvas._listeners.pointerdown(fakePointerEvent(100, 100, 0));
+  win._listeners.pointermove(fakePointerEvent(100, 1100, 0));
   assert.strictEqual(game.state.camera.pitch, maxPitch);
-  win._listeners.mousemove(fakeMouseEvent(100, 2100, 0));
+  win._listeners.pointermove(fakePointerEvent(100, 2100, 0));
   assert.strictEqual(game.state.camera.pitch, maxPitch, "stays clamped");
 
   // Drag far up from the clamp: pitch pins at minPitch and stays there.
-  win._listeners.mousemove(fakeMouseEvent(100, 100, 0));
+  win._listeners.pointermove(fakePointerEvent(100, 100, 0));
   assert.strictEqual(game.state.camera.pitch, minPitch);
-  win._listeners.mousemove(fakeMouseEvent(100, 50, 0));
+  win._listeners.pointermove(fakePointerEvent(100, 50, 0));
   assert.strictEqual(game.state.camera.pitch, minPitch, "stays clamped at min");
 });
 
-test("releasing the mouse button ends the orbit drag", () => {
+test("releasing the pointer ends the orbit drag", () => {
   const win = makeFakeWindowWithRaf();
   const { game, canvas } = makeGame(win);
 
-  canvas._listeners.mousedown(fakeMouseEvent(100, 100, 0));
-  win._listeners.mousemove(fakeMouseEvent(160, 100, 0));
+  canvas._listeners.pointerdown(fakePointerEvent(100, 100, 0));
+  win._listeners.pointermove(fakePointerEvent(160, 100, 0));
   const yawAfterDrag = game.state.camera.yaw;
 
-  win._listeners.mouseup();
-  win._listeners.mousemove(fakeMouseEvent(400, 100, 0));
-  assert.strictEqual(game.state.camera.yaw, yawAfterDrag, "no orbit after mouseup");
+  win._listeners.pointerup(fakePointerEvent(160, 100, 0));
+  win._listeners.pointermove(fakePointerEvent(400, 100, 0));
+  assert.strictEqual(game.state.camera.yaw, yawAfterDrag, "no orbit after pointerup");
 });
 
-test("mousemove without a pressed button does not orbit", () => {
+test("pointermove without a pressed button does not orbit", () => {
   const win = makeFakeWindowWithRaf();
   const { game, canvas } = makeGame(win);
   const yaw0 = game.state.camera.yaw;
   const clears0 = canvas._ctx.clearRects;
 
   // (50, 50) is well outside the cube's screen footprint: pure background.
-  win._listeners.mousemove(fakeMouseEvent(50, 50, 0));
+  win._listeners.pointermove(fakePointerEvent(50, 50, 0));
   assert.strictEqual(game.state.camera.yaw, yaw0);
   assert.strictEqual(canvas._ctx.clearRects, clears0, "no redraw without a drag");
 });
@@ -1498,7 +1508,7 @@ function stickerPoint(game) {
   return { x: cx / t.polygon.length, y: cy / t.polygon.length, target: t };
 }
 
-test("mousedown on a sticker starts a sticker drag, not an orbit", () => {
+test("pointerdown on a sticker starts a sticker drag, not an orbit", () => {
   const win = makeFakeWindowWithRaf();
   const { game, canvas } = makeGame(win);
   const yaw0 = game.state.camera.yaw;
@@ -1506,8 +1516,8 @@ test("mousedown on a sticker starts a sticker drag, not an orbit", () => {
   const pt = stickerPoint(game);
 
   // Press on the sticker, then drag well past the 12px threshold.
-  canvas._listeners.mousedown(fakeMouseEvent(pt.x, pt.y, 0));
-  win._listeners.mousemove(fakeMouseEvent(pt.x + 80, pt.y + 40, 0));
+  canvas._listeners.pointerdown(fakePointerEvent(pt.x, pt.y, 0));
+  win._listeners.pointermove(fakePointerEvent(pt.x + 80, pt.y + 40, 0));
 
   assert.strictEqual(game.state.camera.yaw, yaw0, "sticker drag does not orbit yaw");
   assert.strictEqual(
@@ -1526,14 +1536,14 @@ test("hover tracks the sticker under the cursor and clears on background", () =>
 
   // Move onto a sticker: hover is set and the scene redraws with the highlight.
   const clears0 = canvas._ctx.clearRects;
-  win._listeners.mousemove(fakeMouseEvent(pt.x, pt.y, 0));
+  win._listeners.pointermove(fakePointerEvent(pt.x, pt.y, 0));
   assert.ok(game.state.hover, "hover set on a sticker");
   assert.strictEqual(game.state.hover.cubie, pt.target.cubie);
   assert.deepStrictEqual(game.state.hover.normal, pt.target.normal);
   assert.ok(canvas._ctx.clearRects > clears0, "hover change redraws");
 
   // Move onto the background: hover clears and redraws again.
-  win._listeners.mousemove(fakeMouseEvent(50, 50, 0));
+  win._listeners.pointermove(fakePointerEvent(50, 50, 0));
   assert.strictEqual(game.state.hover, null, "hover clears on background");
 });
 
@@ -1626,8 +1636,8 @@ test("dragging a sticker past the threshold queues the resolved move", () => {
   // Press on the sticker, then drag well past the 12px threshold.
   const dx = 60;
   const dy = 30;
-  canvas._listeners.mousedown(fakeMouseEvent(pt.x, pt.y, 0));
-  win._listeners.mousemove(fakeMouseEvent(pt.x + dx, pt.y + dy, 0));
+  canvas._listeners.pointerdown(fakePointerEvent(pt.x, pt.y, 0));
+  win._listeners.pointermove(fakePointerEvent(pt.x + dx, pt.y + dy, 0));
 
   // The drag resolved into a move that is now animating (pump moved it from
   // the queue into the active turn), and it matches resolveDragToMove.
@@ -1635,6 +1645,169 @@ test("dragging a sticker past the threshold queues the resolved move", () => {
   assert.strictEqual(game.state.moveQueue.length, 0, "queue drained into the active turn");
   const expected = dragMove(game.state.camera, pt.target.cubie.pos, pt.target.normal, dx, dy);
   assert.strictEqual(game.state.activeTurn.move, expected, "queued move matches the drag");
+});
+
+// ---------- Touch and multi-pointer controls (main.js) ----------
+
+// Shorthands for dispatching touch pointer events at the canvas/window.
+function touchDown(canvas, id, x, y) {
+  canvas._listeners.pointerdown(
+    fakePointerEvent(x, y, { pointerId: id, pointerType: "touch" })
+  );
+}
+function touchMove(win, id, x, y) {
+  win._listeners.pointermove(
+    fakePointerEvent(x, y, { pointerId: id, pointerType: "touch" })
+  );
+}
+function touchUp(win, id) {
+  win._listeners.pointerup(fakePointerEvent(0, 0, { pointerId: id, pointerType: "touch" }));
+}
+function touchCancel(win, id) {
+  win._listeners.pointercancel(
+    fakePointerEvent(0, 0, { pointerId: id, pointerType: "touch" })
+  );
+}
+
+test("pointerdown captures the pointer on the canvas when supported", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+  canvas._listeners.pointerdown(fakePointerEvent(100, 100, { pointerId: 7 }));
+  assert.ok(
+    canvas._captured.includes(7),
+    "setPointerCapture is called with the pointerId"
+  );
+});
+
+test("pointercancel ends a sticker drag without queueing a move", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+  const pt = stickerPoint(game);
+
+  touchDown(canvas, 1, pt.x, pt.y);
+  // A small move stays below the 12px threshold, so nothing is queued yet.
+  touchMove(win, 1, pt.x + 5, pt.y + 3);
+  touchCancel(win, 1);
+
+  // The canceled finger keeps moving: no move is ever queued, and the drag is
+  // gone (a canceled drag never turns a layer).
+  touchMove(win, 1, pt.x + 80, pt.y + 40);
+  assert.strictEqual(game.state.activeTurn, null, "cancel never turns a layer");
+  assert.strictEqual(game.state.moveQueue.length, 0, "no move queued on cancel");
+});
+
+test("pointercancel ends an orbit drag too", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+
+  touchDown(canvas, 1, 100, 100);
+  touchMove(win, 1, 130, 100);
+  const yawAfter = game.state.camera.yaw;
+  touchCancel(win, 1);
+  touchMove(win, 1, 200, 100);
+  assert.strictEqual(game.state.camera.yaw, yawAfter, "orbit stopped by cancel");
+});
+
+test("second finger down cancels a sticker drag", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+  const yaw0 = game.state.camera.yaw;
+  const pt = stickerPoint(game);
+
+  touchDown(canvas, 1, pt.x, pt.y);
+  touchDown(canvas, 2, 50, 50);
+
+  // Dragging the first finger well past the threshold must not turn a layer:
+  // the sticker drag was canceled, and the two-finger gesture orbits instead.
+  touchMove(win, 1, pt.x + 80, pt.y + 40);
+  assert.strictEqual(game.state.activeTurn, null, "no move queued after cancel");
+  assert.strictEqual(game.state.moveQueue.length, 0, "queue stays empty");
+  assert.ok(
+    game.state.camera.yaw !== yaw0,
+    "the two-finger midpoint orbit took over"
+  );
+});
+
+test("two fingers orbit by their midpoint and pinch zooms within bounds", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+  const { minDistance, maxDistance } = CONFIG.CAMERA;
+  const d0 = game.state.camera.distance;
+  const yaw0 = game.state.camera.yaw;
+  const pitch0 = game.state.camera.pitch;
+
+  touchDown(canvas, 1, 300, 300);
+  touchDown(canvas, 2, 500, 300);
+
+  // Spread symmetrically: the midpoint stays put, so only the zoom changes.
+  touchMove(win, 1, 250, 300);
+  touchMove(win, 2, 550, 300);
+  assert.ok(game.state.camera.distance < d0, "spreading fingers zooms in");
+  assert.ok(game.state.camera.distance >= minDistance, "zoom stays in bounds");
+  assert.strictEqual(game.state.camera.yaw, yaw0, "symmetric spread does not orbit");
+
+  // Pinch back together: the distance grows and pins at maxDistance.
+  touchMove(win, 1, 350, 300);
+  touchMove(win, 2, 450, 300);
+  assert.strictEqual(game.state.camera.distance, maxDistance, "pinch pins at maxDistance");
+
+  // Slide both fingers right: the midpoint orbits, the spread (and zoom) hold.
+  touchMove(win, 1, 410, 300);
+  touchMove(win, 2, 510, 300);
+  assert.ok(
+    Math.abs(game.state.camera.yaw - (yaw0 + 60 * ORBIT_SPEED)) < 1e-9,
+    "midpoint movement orbits"
+  );
+  assert.strictEqual(game.state.camera.pitch, pitch0, "horizontal slide does not tilt");
+  assert.strictEqual(game.state.camera.distance, maxDistance, "zoom unchanged while sliding");
+
+  // Spread far: the zoom pins at minDistance.
+  touchMove(win, 1, 100, 300);
+  touchMove(win, 2, 700, 300);
+  assert.strictEqual(game.state.camera.distance, minDistance, "spread pins at minDistance");
+});
+
+test("after one finger lifts the other is ignored until all pointers are up", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+  const yaw0 = game.state.camera.yaw;
+
+  touchDown(canvas, 1, 300, 300);
+  touchDown(canvas, 2, 500, 300);
+  touchUp(win, 2); // lift the second finger; the first is now ignored
+
+  touchMove(win, 1, 400, 300);
+  touchMove(win, 1, 500, 200);
+  assert.strictEqual(game.state.camera.yaw, yaw0, "remaining finger does not orbit");
+
+  touchUp(win, 1); // all up: single-pointer input works again
+  touchDown(canvas, 1, 100, 100);
+  touchMove(win, 1, 160, 100);
+  assert.ok(
+    Math.abs(game.state.camera.yaw - (yaw0 + 60 * ORBIT_SPEED)) < 1e-9,
+    "single-finger orbit works after the gesture ends"
+  );
+});
+
+test("hover highlight only follows mouse pointers, never touch", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+  const pt = stickerPoint(game);
+
+  // Touch move over a sticker: no hover, no redraw.
+  const clears0 = canvas._ctx.clearRects;
+  touchMove(win, 1, pt.x, pt.y);
+  assert.strictEqual(game.state.hover, null, "touch does not hover");
+  assert.strictEqual(canvas._ctx.clearRects, clears0, "no redraw for touch hover");
+
+  // Mouse move: hover appears.
+  win._listeners.pointermove(fakePointerEvent(pt.x, pt.y, { pointerId: 1 }));
+  assert.ok(game.state.hover, "mouse hovers");
+
+  // A touch press clears the stale hover.
+  touchDown(canvas, 2, pt.x, pt.y);
+  assert.strictEqual(game.state.hover, null, "touch clears hover");
+  touchUp(win, 2);
 });
 
 // ---------- keyboard controls (Milestone 3) ----------
@@ -1867,7 +2040,7 @@ test("undo and redo settle the animating queue before acting", () => {
   assert.deepStrictEqual(game.state.redoStack, ["U"]);
 });
 
-test("mousedown settles the animating queue before hit testing", () => {
+test("pointerdown settles the animating queue before hit testing", () => {
   const win = makeFakeWindowWithRaf();
   const { game, canvas } = makeGame(win);
   const keys = win._listeners.keydown;
@@ -1878,7 +2051,7 @@ test("mousedown settles the animating queue before hit testing", () => {
 
   // Clicking the background settles the queue first: R and U land instantly,
   // so hit testing (and any following drag) sees the final cube state.
-  canvas._listeners.mousedown(fakeMouseEvent(5, 5, 0));
+  canvas._listeners.pointerdown(fakePointerEvent(5, 5, 0));
   assert.strictEqual(game.state.activeTurn, null, "queue settled by the click");
   assert.strictEqual(game.state.moveQueue.length, 0);
   const expected = createSolvedCube();
@@ -1889,7 +2062,7 @@ test("mousedown settles the animating queue before hit testing", () => {
   }
 });
 
-test("mousedown does not settle the queue while a scramble plays", () => {
+test("pointerdown does not settle the queue while a scramble plays", () => {
   const win = makeFakeWindowWithRaf();
   const { game, canvas } = makeGame(win);
 
@@ -1898,7 +2071,7 @@ test("mousedown does not settle the queue while a scramble plays", () => {
   const queuedBefore = game.state.moveQueue.length;
 
   // Player input must not fast-forward the scramble (see the scramble guard).
-  canvas._listeners.mousedown(fakeMouseEvent(5, 5, 0));
+  canvas._listeners.pointerdown(fakePointerEvent(5, 5, 0));
   assert.strictEqual(game.state.activeTurn.kind, "scramble", "scramble still playing");
   assert.strictEqual(game.state.moveQueue.length, queuedBefore, "queue untouched");
 });

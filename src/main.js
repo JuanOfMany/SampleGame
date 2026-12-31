@@ -565,31 +565,44 @@
       draw();
     }
 
-    // ---- Mouse controls (AGENTS.md section 3) ----
-    // A left-drag that starts on a sticker turns that slice (the drag is
-    // resolved into a move once it passes the 12px threshold). A left-drag on
-    // the background, or a right-drag anywhere, orbits the camera. The mouse
-    // wheel zooms by scaling the camera distance.
+    // ---- Pointer controls (AGENTS.md section 3) ----
+    // A drag that starts on a sticker turns that slice (the drag is resolved
+    // into a move once it passes the 12px threshold). A drag on the
+    // background, or a right-button drag anywhere, orbits the camera. The
+    // mouse wheel zooms by scaling the camera distance.
+    //
+    // Touch works alongside the mouse: one finger on a sticker turns a layer,
+    // one finger on the background orbits, a second finger cancels a sticker
+    // drag, and while two fingers are down their midpoint orbits and the
+    // distance between them zooms. Pointers are tracked by pointerId, so
+    // mouse, touch and keyboard all work at the same time.
 
     const ORBIT_SPEED = 0.006; // radians of yaw/pitch per CSS pixel of drag
     const ZOOM_STEP = 1.1;     // multiplicative distance change per wheel notch
     const DRAG_THRESHOLD = 12; // px of movement before a sticker drag turns
 
-    // drag is null, or { mode: "sticker" | "orbit", button, x, y, hit }.
+    // drag is null, or { mode: "sticker" | "orbit", pointerId, button, x, y, hit }.
     let drag = null;
+    // Active pointers by pointerId: { x, y } in client coordinates.
+    const activePointers = new Map();
+    // Two-finger gesture state, or null: { startDist, startDistance, midX, midY }.
+    let pinch = null;
+    // True while a multi-finger gesture is winding down: after one of two
+    // fingers lifts, the remaining finger is ignored until all pointers are up.
+    let muted = false;
 
     function clamp(v, lo, hi) {
       return Math.max(lo, Math.min(hi, v));
     }
 
-    // Canvas-relative CSS-pixel coordinates of a mouse event. Hit testing
+    // Canvas-relative CSS-pixel coordinates of a pointer event. Hit testing
     // works in CSS pixels, not device pixels (AGENTS.md section 3).
     function canvasPoint(e) {
       const rect = canvas.getBoundingClientRect();
       return { x: e.clientX - rect.left, y: e.clientY - rect.top };
     }
 
-    // The sticker under a mouse event, or null for the background.
+    // The sticker under a pointer event, or null for the background.
     function stickerAt(e) {
       const pt = canvasPoint(e);
       return app.renderer.hitTestSticker(
@@ -613,19 +626,76 @@
       );
     }
 
-    function onMouseDown(e) {
+    // Grab-style orbit: dragging right turns the front face right (yaw up),
+    // dragging down tilts the top toward the viewer (pitch up).
+    function orbitBy(dx, dy) {
+      const cam = state.camera;
+      cam.yaw += dx * ORBIT_SPEED;
+      cam.pitch = clamp(
+        cam.pitch + dy * ORBIT_SPEED,
+        app.config.CAMERA.minPitch,
+        app.config.CAMERA.maxPitch
+      );
+    }
+
+    function zoomTo(distance) {
+      state.camera.distance = clamp(
+        distance,
+        app.config.CAMERA.minDistance,
+        app.config.CAMERA.maxDistance
+      );
+    }
+
+    function onPointerDown(e) {
       e.preventDefault();
+      if (typeof canvas.setPointerCapture === "function") {
+        canvas.setPointerCapture(e.pointerId);
+      }
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (activePointers.size === 2) {
+        // Second pointer down: cancel any sticker drag, then the two-finger
+        // gesture owns the camera (midpoint orbits, spread/pinch zooms).
+        drag = null;
+        const pts = Array.from(activePointers.values());
+        pinch = {
+          startDist: Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y),
+          startDistance: state.camera.distance,
+          midX: (pts[0].x + pts[1].x) / 2,
+          midY: (pts[0].y + pts[1].y) / 2,
+        };
+        return;
+      }
+      if (activePointers.size > 2 || muted) return;
+
+      // Touch and pen never highlight: clear any stale hover.
+      if (e.pointerType !== "mouse" && state.hover !== null) {
+        state.hover = null;
+      }
+
       if (e.button === 0) {
         // Land any moving layer first so the hit test matches the final cube
         // state. Never fast-forward a scramble: player input is ignored then.
         if (!scramblePlaying()) settle();
         const hit = stickerAt(e);
         if (hit) {
-          drag = { mode: "sticker", button: 0, x: e.clientX, y: e.clientY, hit };
+          drag = {
+            mode: "sticker",
+            pointerId: e.pointerId,
+            x: e.clientX,
+            y: e.clientY,
+            hit,
+          };
           return;
         }
       }
-      drag = { mode: "orbit", button: e.button, x: e.clientX, y: e.clientY };
+      drag = {
+        mode: "orbit",
+        pointerId: e.pointerId,
+        button: e.button,
+        x: e.clientX,
+        y: e.clientY,
+      };
     }
 
     function updateHover(e) {
@@ -635,11 +705,37 @@
       draw();
     }
 
-    function onMouseMove(e) {
-      if (!drag) {
-        updateHover(e);
+    function onPointerMove(e) {
+      if (!activePointers.has(e.pointerId)) {
+        // Not pressed: the hover highlight only follows the mouse (touch and
+        // pen never highlight).
+        if (e.pointerType === "mouse" && !drag && activePointers.size === 0) {
+          updateHover(e);
+        }
         return;
       }
+      const p = activePointers.get(e.pointerId);
+      p.x = e.clientX;
+      p.y = e.clientY;
+
+      // Two-finger gesture: the midpoint orbits, the spread zooms.
+      if (pinch && activePointers.size === 2) {
+        const pts = Array.from(activePointers.values());
+        const midX = (pts[0].x + pts[1].x) / 2;
+        const midY = (pts[0].y + pts[1].y) / 2;
+        orbitBy(midX - pinch.midX, midY - pinch.midY);
+        pinch.midX = midX;
+        pinch.midY = midY;
+        const spread = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        if (spread > 0 && pinch.startDist > 0) {
+          zoomTo(pinch.startDistance * (pinch.startDist / spread));
+        }
+        draw();
+        return;
+      }
+
+      if (muted || !drag || drag.pointerId !== e.pointerId) return;
+
       if (drag.mode === "sticker") {
         const dx = e.clientX - drag.x;
         const dy = e.clientY - drag.y;
@@ -671,20 +767,34 @@
       const dy = e.clientY - drag.y;
       drag.x = e.clientX;
       drag.y = e.clientY;
-      const cam = state.camera;
-      // Grab-style orbit: dragging right turns the front face right (yaw up),
-      // dragging down tilts the top toward the viewer (pitch up).
-      cam.yaw += dx * ORBIT_SPEED;
-      cam.pitch = clamp(
-        cam.pitch + dy * ORBIT_SPEED,
-        app.config.CAMERA.minPitch,
-        app.config.CAMERA.maxPitch
-      );
+      orbitBy(dx, dy);
       draw();
     }
 
-    function onMouseUp() {
-      drag = null;
+    // Shared teardown for pointerup and pointercancel. When the last pointer
+    // lifts, everything resets. When one of two fingers lifts, the gesture
+    // stops and the remaining finger is ignored until all pointers are up.
+    function endPointer(e) {
+      activePointers.delete(e.pointerId);
+      if (activePointers.size === 0) {
+        drag = null;
+        pinch = null;
+        muted = false;
+      } else if (pinch) {
+        pinch = null;
+        drag = null;
+        muted = true;
+      }
+    }
+
+    function onPointerUp(e) {
+      endPointer(e);
+    }
+
+    // pointercancel is pointerup, except a canceled drag never turns a layer:
+    // the drag is simply dropped here, without resolving anything.
+    function onPointerCancel(e) {
+      endPointer(e);
     }
 
     function onWheel(e) {
@@ -735,11 +845,12 @@
     function init() {
       resize();
       app.window.addEventListener("resize", resize);
-      canvas.addEventListener("mousedown", onMouseDown);
+      canvas.addEventListener("pointerdown", onPointerDown);
       canvas.addEventListener("contextmenu", onContextMenu);
       canvas.addEventListener("wheel", onWheel, { passive: false });
-      app.window.addEventListener("mousemove", onMouseMove);
-      app.window.addEventListener("mouseup", onMouseUp);
+      app.window.addEventListener("pointermove", onPointerMove);
+      app.window.addEventListener("pointerup", onPointerUp);
+      app.window.addEventListener("pointercancel", onPointerCancel);
       app.window.addEventListener("keydown", onKeyDown);
 
       // HUD wiring (Milestone 4). Every element is optional: a missing one is
