@@ -1,0 +1,19 @@
+{
+  "$schema": "https://opencode.ai",
+  "permission": {
+    "read": "allow",
+    "edit": "allow",
+    "glob": "allow",
+    "grep": "allow",
+    "list": "allow",
+    "external_directory": "deny",
+    "bash": {
+      "*": "deny",
+      "git status*": "allow",
+      "git diff*": "allow",
+      "git add *": "allow",
+      "git commit *": "allow",
+      "node *": "allow", "git *": "allow", "git push*--force*": "deny", "git push* -f*": "deny", "git push*--delete*": "deny", "git push* -d*": "deny", "git push* :*": "deny", "git push* +*": "deny", "git push*--mirror*": "deny", "Select-Object*": "allow", "Select-String*": "allow", "Sort-Object*": "allow", "Measure-Object*": "allow", "Format-Table*": "allow", "Format-List*": "allow", "Out-String*": "allow", "Get-Item *": "allow", "Get-Location*": "allow", "findstr *": "allow", "type *": "allow", "echo *": "allow", "git push": "allow", "git log*": "allow", "git show*": "allow", "ls*": "allow", "dir*": "allow", "cat *": "allow", "Get-ChildItem*": "allow", "Get-Content *": "allow", "Test-Path *": "allow", "mkdir *": "allow", "New-Item *": "allow"
+    }
+  }
+}
