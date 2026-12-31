@@ -19,6 +19,7 @@
         <span class="hud-stat" id="solve-timer" title="Solve time">0:00.00</span>
       </div>
       <div class="hud-group" id="hud-right">
+        <button class="hud-btn" id="btn-help" type="button" title="Controls &amp; notation help">?</button>
         <button class="hud-btn" id="btn-scramble" type="button">Scramble</button>
         <button class="hud-btn" id="btn-reset" type="button">Reset</button>
         <button class="hud-btn" id="btn-undo" type="button" title="Undo (Z)">Undo</button>
@@ -26,6 +27,51 @@
         <button class="hud-btn" id="btn-mute" type="button" title="Toggle sound (M)">Sound: On</button>
       </div>
     </header>
+
+    <!-- Controls & Notation Help popover (Milestone 5). -->
+    <div id="help-popover" class="popover" hidden>
+      <div class="popover-head">
+        <span>Controls &amp; Notation</span>
+        <button class="popover-close" id="btn-help-close" type="button" aria-label="Close help">×</button>
+      </div>
+      <ul class="help-list">
+        <li><b>Drag a sticker</b> — turn that slice</li>
+        <li><b>Drag background / right-drag</b> — orbit camera</li>
+        <li><b>Mouse wheel</b> — zoom in / out</li>
+        <li><b>U D L R F B</b> — face turns (Shift = prime)</li>
+        <li><b>Z</b> or <b>Ctrl+Z</b> — undo &nbsp;·&nbsp; <b>Y</b> — redo</li>
+        <li><b>M</b> — mute / unmute</li>
+      </ul>
+      <p class="help-note">Notation: a letter is a 90° clockwise turn of that face; <b>'</b> reverses it, <b>2</b> turns it twice. Slice moves M, E, S follow the same rules.</p>
+    </div>
+
+    <!-- 2D unfolded net mini-map (Milestone 5), bottom-right. -->
+    <div id="mini-map" class="mini-map" hidden>
+      <div class="mini-map-head">
+        <span>Net</span>
+        <button class="popover-close" id="btn-mini-close" type="button" aria-label="Hide mini-map">×</button>
+      </div>
+      <canvas id="mini-map-canvas" width="240" height="164"></canvas>
+    </div>
+    <button class="hud-btn mini-map-toggle" id="btn-mini-toggle" type="button" title="Toggle 2D net mini-map">Net</button>
+
+    <!-- Solved Summary Modal (Milestone 5). -->
+    <div id="solve-modal" class="modal-backdrop" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <h2 id="modal-title">Solved!</h2>
+        <div class="modal-stats">
+          <div class="modal-stat"><span class="modal-label">Solve Time</span><span class="modal-value" id="modal-time">0:00.00</span></div>
+          <div class="modal-stat"><span class="modal-label">Total Moves</span><span class="modal-value" id="modal-moves">0</span></div>
+          <div class="modal-stat"><span class="modal-label">Turns / sec</span><span class="modal-value" id="modal-tps">0.00</span></div>
+          <div class="modal-stat"><span class="modal-label">Best Time</span><span class="modal-value" id="modal-best">—</span></div>
+        </div>
+        <div class="modal-badge" id="modal-badge" hidden>New personal best!</div>
+        <div class="modal-actions">
+          <button class="hud-btn" id="btn-modal-scramble" type="button">Scramble Again</button>
+          <button class="hud-btn" id="btn-modal-close" type="button">Close</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script src="src/config.js"></script>

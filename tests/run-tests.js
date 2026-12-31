@@ -672,6 +672,7 @@ function makeFakeCtx() {
     strokes: 0,
     clearRects: 0,
     transforms: 0,
+    fillRects: 0,
     lastFillStyle: null,
     lastStrokeStyle: null,
     save() {},
@@ -682,11 +683,15 @@ function makeFakeCtx() {
     clearRect() {
       ctx.clearRects++;
     },
+    fillRect() {
+      ctx.fillRects++;
+    },
     beginPath() {},
     moveTo() {},
     lineTo() {},
     closePath() {},
     quadraticCurveTo() {},
+    arc() {},
     fill() {
       ctx.fills++;
     },
@@ -891,11 +896,13 @@ function rafAt(win, t) {
   if (win._raf) win._raf(t);
 }
 
-// A minimal fake DOM element: records textContent and click listeners.
+// A minimal fake DOM element: records textContent, hidden state and click
+// listeners.
 function makeFakeElement(id) {
   const el = {
     id,
     textContent: "",
+    hidden: false,
     _listeners: {},
     addEventListener(type, fn) {
       el._listeners[type] = fn;
@@ -907,7 +914,9 @@ function makeFakeElement(id) {
   return el;
 }
 
-// The HUD ids main.start looks up, in lookup order.
+// The HUD ids main.start looks up, in lookup order. The Milestone 5 ids
+// (solved modal, help popover, net mini-map) are included so tests can drive
+// the full UI.
 const HUD_IDS = [
   "move-counter",
   "solve-timer",
@@ -916,16 +925,45 @@ const HUD_IDS = [
   "btn-undo",
   "btn-redo",
   "btn-mute",
+  "solve-modal",
+  "modal-time",
+  "modal-moves",
+  "modal-tps",
+  "modal-best",
+  "modal-badge",
+  "btn-modal-scramble",
+  "btn-modal-close",
+  "help-popover",
+  "btn-help",
+  "btn-help-close",
+  "mini-map",
+  "btn-mini-toggle",
+  "btn-mini-close",
 ];
 
 function makeGame(win) {
   const canvas = makeFakeCanvas(800, 600);
   const hudElements = {};
   for (const id of HUD_IDS) hudElements[id] = makeFakeElement(id);
+  // Panels start hidden in index.html, so mirror that in the fake DOM.
+  hudElements["solve-modal"].hidden = true;
+  hudElements["help-popover"].hidden = true;
+  hudElements["mini-map"].hidden = true;
+  // The mini-map has its own canvas (240x164 in index.html) with a fake 2D
+  // context so drawNet calls are recorded.
+  const miniCanvas = {
+    width: 240,
+    height: 164,
+    _ctx: makeFakeCtx(),
+    getContext() {
+      return miniCanvas._ctx;
+    },
+  };
   const fakeDocument = {
     readyState: "complete",
     getElementById(id) {
       if (id === "cube-canvas") return canvas;
+      if (id === "mini-map-canvas") return miniCanvas;
       return hudElements[id] || null;
     },
     addEventListener() {},
@@ -947,7 +985,7 @@ function makeGame(win) {
     audio: fakeAudio,
     renderer: renderer,
   });
-  return { game, canvas, hud: hudElements, audio: fakeAudio };
+  return { game, canvas, hud: hudElements, audio: fakeAudio, miniCanvas };
 }
 
 test("queueMove starts an animated turn with the right axis, layer and dir", () => {
@@ -1822,6 +1860,276 @@ test("audio: playTurn and friends are safe with no AudioContext (Node)", () => {
   audio.playSolve();
   audio.init({});
   assert.strictEqual(audio.isMuted(), false);
+});
+
+// ---------- Milestone 5: 2D net mini-map + help popover ----------
+
+test("netCellFor maps every sticker to a unique in-range net cell", () => {
+  const cube = createSolvedCube();
+  const seen = new Set();
+  let count = 0;
+  for (const cubie of cube.cubies) {
+    for (const s of cubie.stickers) {
+      const c = renderer.netCellFor(cubie.pos, s.normal);
+      assert.ok(c.col >= 0 && c.col < 12 && c.row >= 0 && c.row < 9, "cell in range");
+      const key = c.col + "," + c.row;
+      assert.ok(!seen.has(key), "two stickers share cell " + key);
+      seen.add(key);
+      count++;
+    }
+  }
+  assert.strictEqual(count, 54, "54 stickers total");
+  // Spot-check the canonical cells of the unfolded cross.
+  assert.deepStrictEqual(
+    renderer.netCellFor({ x: 0, y: 1, z: 0 }, { x: 0, y: 1, z: 0 }),
+    { col: 4, row: 1 },
+    "U center sits above the F center"
+  );
+  assert.deepStrictEqual(
+    renderer.netCellFor({ x: 0, y: 0, z: 1 }, { x: 0, y: 0, z: 1 }),
+    { col: 4, row: 4 },
+    "F center is the cross middle"
+  );
+  assert.deepStrictEqual(
+    renderer.netCellFor({ x: 0, y: -1, z: 0 }, { x: 0, y: -1, z: 0 }),
+    { col: 4, row: 7 },
+    "D center sits below the F center"
+  );
+});
+
+test("drawNet paints 54 cell backgrounds and 54 stickers", () => {
+  const cube = createSolvedCube();
+  const ctx = makeFakeCtx();
+  renderer.drawNet(ctx, cube, 240, 164, 8);
+  assert.strictEqual(ctx.clearRects, 1, "one clear per net draw");
+  assert.strictEqual(ctx.fillRects, 54, "one dark cell per sticker");
+  assert.strictEqual(ctx.fills, 54, "one sticker fill per sticker");
+  // The last mark is a shaded face color, never the plain body color.
+  assert.notStrictEqual(ctx.lastFillStyle, CONFIG.BODY_COLOR);
+  // A scrambled cube draws the same number of marks.
+  applyAlgorithm(cube, "R U F'");
+  const ctx2 = makeFakeCtx();
+  renderer.drawNet(ctx2, cube, 240, 164, 8);
+  assert.strictEqual(ctx2.fillRects, 54);
+  assert.strictEqual(ctx2.fills, 54);
+});
+
+test("mini-map toggles show/hide and redraw the net on landed moves", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, hud, miniCanvas } = makeGame(win);
+  assert.strictEqual(hud["mini-map"].hidden, true, "starts hidden");
+  hud["btn-mini-toggle"].click();
+  assert.strictEqual(hud["mini-map"].hidden, false, "toggle shows the panel");
+  assert.strictEqual(miniCanvas._ctx.fillRects, 54, "54 cell backgrounds");
+  assert.strictEqual(miniCanvas._ctx.fills, 54, "54 stickers");
+  // A landed move redraws the net while the panel is open.
+  game.queueMove("R");
+  rafAt(win, 0);
+  rafAt(win, 200);
+  assert.strictEqual(miniCanvas._ctx.fillRects, 108, "redrawn after the move");
+  // While hidden, landed moves do not redraw.
+  hud["btn-mini-toggle"].click();
+  assert.strictEqual(hud["mini-map"].hidden, true);
+  game.queueMove("R'");
+  rafAt(win, 300);
+  rafAt(win, 500);
+  assert.strictEqual(miniCanvas._ctx.fillRects, 108, "no redraw while hidden");
+  // The close button hides it as well.
+  hud["btn-mini-toggle"].click();
+  assert.strictEqual(hud["mini-map"].hidden, false);
+  hud["btn-mini-close"].click();
+  assert.strictEqual(hud["mini-map"].hidden, true);
+});
+
+test("help popover toggles open and closed", () => {
+  const win = makeFakeWindowWithRaf();
+  const { hud } = makeGame(win);
+  assert.strictEqual(hud["help-popover"].hidden, true, "starts hidden");
+  hud["btn-help"].click();
+  assert.strictEqual(hud["help-popover"].hidden, false, "opens");
+  hud["btn-help"].click();
+  assert.strictEqual(hud["help-popover"].hidden, true, "closes on second click");
+  hud["btn-help"].click();
+  hud["btn-help-close"].click();
+  assert.strictEqual(hud["help-popover"].hidden, true, "close button hides it");
+});
+
+// ---------------------------------------------------------------------------
+// Milestone 5: solve modal, best time and the end-to-end solve flow.
+// ---------------------------------------------------------------------------
+
+test("solve modal: shows stats after a timed solve and hides on the next move", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, hud } = makeGame(win);
+
+  game.scramble();
+  // Capture the scramble right away: activeTurn holds the first move and
+  // moveQueue holds the rest. state.history stays empty by design (Undo must
+  // not undo the scramble), so it cannot be used to read the scramble.
+  const scrambleMoves = [
+    game.state.activeTurn.move,
+    ...game.state.moveQueue.map((q) => q.move),
+  ];
+  assert.strictEqual(scrambleMoves.length, 20, "20-move scramble captured");
+
+  // One steadily increasing clock drives every animation frame; it is never
+  // restarted at 0.
+  let t = 0;
+  const step = () => {
+    t += 20;
+    rafAt(win, t);
+  };
+  // Let the scramble finish.
+  for (; t <= 5000; ) step();
+  assert.strictEqual(hud["solve-modal"].hidden, true, "modal hidden while scrambling");
+
+  // Solve with timed forward moves so the timer runs and the modal has stats:
+  // replay the inverse of the scramble. queueMove takes one move at a time.
+  const inverseMoves = cubeMath.invertAlgorithm(scrambleMoves.join(" ")).split(" ");
+  for (const move of inverseMoves) game.queueMove(move, "forward");
+  // Run frames until every queued move has landed.
+  let guard = 0;
+  while ((game.state.activeTurn || game.state.moveQueue.length > 0) && guard < 500) {
+    step();
+    guard++;
+  }
+  assert.strictEqual(isSolved(game.state.cube), true, "cube solved again");
+  assert.strictEqual(hud["solve-modal"].hidden, false, "modal shown after solve");
+  assert.ok(hud["modal-time"].textContent.length > 0, "modal time filled");
+  assert.ok(Number(hud["modal-moves"].textContent) > 0, "modal moves filled");
+  assert.ok(Number(hud["modal-tps"].textContent) >= 0, "modal tps filled");
+
+  // A new forward move dismisses the modal.
+  game.queueMove("U", "forward");
+  step();
+  assert.strictEqual(hud["solve-modal"].hidden, true, "modal hidden on new move");
+});
+
+test("best time: persists to localStorage and shows the badge on a new best", () => {
+  const store = {};
+  const fakeLocalStorage = {
+    getItem(key) { return Object.prototype.hasOwnProperty.call(store, key) ? store[key] : null; },
+    setItem(key, value) { store[key] = String(value); },
+  };
+  const savedLocalStorage = global.localStorage;
+  global.localStorage = fakeLocalStorage;
+  try {
+    const win = makeFakeWindowWithRaf();
+    const { game, hud } = makeGame(win);
+
+    // First timed solve: no previous best, so the badge shows. Capture the
+    // scramble from activeTurn + moveQueue (history stays empty by design).
+    game.scramble();
+    const scrambleMoves = [
+      game.state.activeTurn.move,
+      ...game.state.moveQueue.map((q) => q.move),
+    ];
+    // One steadily increasing clock; never restarted at 0.
+    let t = 0;
+    const step = () => {
+      t += 20;
+      rafAt(win, t);
+    };
+    for (; t <= 5000; ) step();
+    // Solve by replaying the inverse of the scramble as forward moves.
+    const inverseMoves = cubeMath.invertAlgorithm(scrambleMoves.join(" ")).split(" ");
+    for (const move of inverseMoves) game.queueMove(move, "forward");
+    let guard = 0;
+    while ((game.state.activeTurn || game.state.moveQueue.length > 0) && guard < 500) {
+      step();
+      guard++;
+    }
+    assert.strictEqual(hud["solve-modal"].hidden, false, "modal shown");
+    assert.strictEqual(hud["modal-badge"].hidden, false, "new-best badge shown");
+    assert.ok(store["chronocube_best_time"], "best time persisted");
+
+    // Reload the module state by creating a fresh game with the same store:
+    // the first solve now has a previous best, so the badge stays hidden
+    // unless the new time beats it. The second solve replays the same
+    // 20-move pattern on its own steadily increasing clock, so its time is
+    // not faster than the stored best and the badge stays hidden.
+    const win2 = makeFakeWindowWithRaf();
+    const { game: game2, hud: hud2 } = makeGame(win2);
+    game2.scramble();
+    const scrambleMoves2 = [
+      game2.state.activeTurn.move,
+      ...game2.state.moveQueue.map((q) => q.move),
+    ];
+    let t2 = 0;
+    const step2 = () => {
+      t2 += 20;
+      rafAt(win2, t2);
+    };
+    for (; t2 <= 5000; ) step2();
+    const inverseMoves2 = cubeMath.invertAlgorithm(scrambleMoves2.join(" ")).split(" ");
+    for (const move of inverseMoves2) game2.queueMove(move, "forward");
+    let guard2 = 0;
+    while ((game2.state.activeTurn || game2.state.moveQueue.length > 0) && guard2 < 500) {
+      step2();
+      guard2++;
+    }
+    assert.strictEqual(hud2["solve-modal"].hidden, false, "modal shown again");
+    assert.strictEqual(hud2["modal-badge"].hidden, true, "no badge when not a new best");
+  } finally {
+    if (savedLocalStorage === undefined) delete global.localStorage;
+    else global.localStorage = savedLocalStorage;
+  }
+});
+
+test("end-to-end: scramble then apply the inverse scramble solves and records a best time", () => {
+  const store = {};
+  const fakeLocalStorage = {
+    getItem(key) { return Object.prototype.hasOwnProperty.call(store, key) ? store[key] : null; },
+    setItem(key, value) { store[key] = String(value); },
+  };
+  const savedLocalStorage = global.localStorage;
+  global.localStorage = fakeLocalStorage;
+  try {
+    const win = makeFakeWindowWithRaf();
+    const { game, hud } = makeGame(win);
+
+    game.scramble();
+    // Capture the scramble right away: activeTurn holds the first move and
+    // moveQueue holds the rest. state.history stays empty by design (Undo must
+    // not undo the scramble), so it cannot be used to read the scramble.
+    const scrambleMoves = [
+      game.state.activeTurn.move,
+      ...game.state.moveQueue.map((q) => q.move),
+    ];
+    assert.strictEqual(scrambleMoves.length, 20, "20-move scramble");
+
+    // One steadily increasing clock drives every animation frame; it is never
+    // restarted at 0.
+    let t = 0;
+    const step = () => {
+      t += 20;
+      rafAt(win, t);
+    };
+    // Let the scramble finish.
+    for (; t <= 5000; ) step();
+    assert.strictEqual(isSolved(game.state.cube), false, "scrambled");
+
+    // Solve by replaying the inverse of the scramble as forward moves.
+    const inverseMoves = cubeMath.invertAlgorithm(scrambleMoves.join(" ")).split(" ");
+    for (const move of inverseMoves) game.queueMove(move, "forward");
+    let guard = 0;
+    while ((game.state.activeTurn || game.state.moveQueue.length > 0) && guard < 500) {
+      step();
+      guard++;
+    }
+    assert.strictEqual(isSolved(game.state.cube), true, "solved by inverse scramble");
+    assert.strictEqual(hud["solve-modal"].hidden, false, "modal shown after solve");
+    assert.ok(store["chronocube_best_time"], "best time recorded");
+
+    // Undoing everything after the solve does not re-trigger the modal.
+    game.undo();
+    step();
+    step();
+    assert.strictEqual(hud["solve-modal"].hidden, false, "modal stays visible");
+  } finally {
+    if (savedLocalStorage === undefined) delete global.localStorage;
+    else global.localStorage = savedLocalStorage;
+  }
 });
 
 // ---------- Summary ----------

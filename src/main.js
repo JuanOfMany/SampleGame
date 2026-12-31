@@ -23,6 +23,10 @@
       // what triggers the victory chord and the solved summary.
       wasSolved: true,
       muted: false,     // sound off flag (persisted via audio.setMuted)
+      // Solved celebration effects (Milestone 5): a particle burst and an
+      // expanding glow ring, both drawn in screen space over the cube.
+      particles: [],    // { x, y, vx, vy, life, maxLife, size, color }
+      pulse: null,      // { life, maxLife, maxRadius } while the ring expands
       width: 0,
       height: 0,
       dpr: 1,
@@ -50,6 +54,7 @@
         state.hover,
         state.activeTurn
       );
+      drawCelebration();
     }
 
     // ---- HUD: move counter, solve timer (Milestone 4) ----
@@ -136,9 +141,205 @@
       updateMuteButton();
     }
 
+    // ---- Solved celebration: particle burst + glowing pulse (Milestone 5) ----
+    // On the unsolved -> solved transition a burst of confetti particles and an
+    // expanding glow ring are spawned in screen space. They animate on the same
+    // rAF loop as slice turns (see tick()) and are drawn on top of the cube.
+
+    function spawnCelebration() {
+      const cx = state.width / 2;
+      const cy = state.height / 2;
+      const colors = Object.keys(app.config.COLORS).map((k) => app.config.COLORS[k]);
+      for (let i = 0; i < 90; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = 140 + Math.random() * 300;
+        state.particles.push({
+          x: cx,
+          y: cy,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 80,
+          life: 0,
+          maxLife: 0.8 + Math.random() * 0.7,
+          size: 2 + Math.random() * 4,
+          color: colors[i % colors.length],
+        });
+      }
+      state.pulse = {
+        life: 0,
+        maxLife: 0.7,
+        maxRadius: Math.min(state.width, state.height) * 0.6,
+      };
+      scheduleFrame();
+    }
+
+    function clearCelebration() {
+      state.particles.length = 0;
+      state.pulse = null;
+    }
+
+    // Advance particles (gravity + drag) and the pulse ring by dt seconds.
+    function updateCelebration(dt) {
+      for (let i = state.particles.length - 1; i >= 0; i--) {
+        const p = state.particles[i];
+        p.life += dt;
+        if (p.life >= p.maxLife) {
+          state.particles.splice(i, 1);
+          continue;
+        }
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.vy += 420 * dt; // gravity pulls confetti down
+        p.vx *= Math.max(0, 1 - 1.2 * dt); // air drag slows the burst
+      }
+      if (state.pulse) {
+        state.pulse.life += dt;
+        if (state.pulse.life >= state.pulse.maxLife) state.pulse = null;
+      }
+    }
+
+    function drawCelebration() {
+      const cx = state.width / 2;
+      const cy = state.height / 2;
+      if (state.pulse) {
+        const t = state.pulse.life / state.pulse.maxLife;
+        ctx.save();
+        ctx.strokeStyle = "rgba(255,255,255," + (0.55 * (1 - t)).toFixed(3) + ")";
+        ctx.lineWidth = 2 + 8 * (1 - t);
+        ctx.beginPath();
+        ctx.arc(cx, cy, state.pulse.maxRadius * t, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+      for (const p of state.particles) {
+        const t = p.life / p.maxLife;
+        ctx.globalAlpha = Math.max(0, 1 - t);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, Math.max(0.5, p.size * (1 - t * 0.6)), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // ---- Personal best time (Milestone 5) ----
+    // Best solve time in ms, persisted to localStorage (AGENTS.md: every access
+    // wrapped in try/catch). An in-memory copy keeps working when storage is
+    // unavailable (private mode, file:// restrictions).
+
+    const BEST_KEY = "chronocube_best_time";
+    let bestTimeMs = null;
+
+    function loadBestTime() {
+      if (bestTimeMs !== null) return bestTimeMs;
+      try {
+        if (typeof localStorage !== "undefined" && localStorage.getItem) {
+          const raw = localStorage.getItem(BEST_KEY);
+          if (raw === null || raw === "") return null;
+          const v = Number(raw);
+          bestTimeMs = Number.isFinite(v) && v > 0 ? v : null;
+        }
+      } catch (err) {
+        // Storage unavailable: best time stays unset for this session.
+      }
+      return bestTimeMs;
+    }
+
+    function saveBestTime(ms) {
+      bestTimeMs = ms;
+      try {
+        if (typeof localStorage !== "undefined" && localStorage.setItem) {
+          localStorage.setItem(BEST_KEY, String(ms));
+        }
+      } catch (err) {
+        // Storage unavailable: the in-memory value still works this session.
+      }
+    }
+
+    // ---- Solved summary modal (Milestone 5) ----
+    // Shown on the unsolved -> solved transition with solve time, move count,
+    // turns per second and the personal best. Every element is optional.
+
+    let solveModalEl = null;
+    let modalTimeEl = null;
+    let modalMovesEl = null;
+    let modalTpsEl = null;
+    let modalBestEl = null;
+    let modalBadgeEl = null;
+
+    function showSolvedModal() {
+      if (!solveModalEl) return;
+      const timeMs = state.timer.elapsedMs;
+      const moves = state.moves;
+      const tps = timeMs > 0 ? moves / (timeMs / 1000) : 0;
+      if (modalTimeEl) modalTimeEl.textContent = formatTime(timeMs);
+      if (modalMovesEl) modalMovesEl.textContent = String(moves);
+      if (modalTpsEl) modalTpsEl.textContent = tps.toFixed(2);
+      // A new personal best is only recorded for a real timed solve.
+      const best = loadBestTime();
+      let isBest = false;
+      if (timeMs > 0 && (best === null || timeMs < best)) {
+        saveBestTime(timeMs);
+        isBest = true;
+      }
+      const shownBest = isBest ? timeMs : best;
+      if (modalBestEl) {
+        modalBestEl.textContent = shownBest === null ? "—" : formatTime(shownBest);
+      }
+      if (modalBadgeEl) modalBadgeEl.hidden = !isBest;
+      solveModalEl.hidden = false;
+    }
+
+    function hideSolvedModal() {
+      if (solveModalEl) solveModalEl.hidden = true;
+    }
+
+    // ---- 2D net mini-map + help popover (Milestone 5) ----
+    // The mini-map draws the flat unfolded net (renderer.drawNet) into its own
+    // canvas so back faces can be inspected without orbiting. The help popover
+    // lists the controls and notation. Both are toggled by their buttons and
+    // every element is optional.
+
+    let helpPopoverEl = null;
+    let miniMapEl = null;
+    let miniMapCanvasEl = null;
+    let miniMapCtx = null;
+
+    function updateMiniMap() {
+      if (!miniMapEl || !miniMapCtx || !miniMapCanvasEl) return;
+      if (miniMapEl.hidden) return;
+      app.renderer.drawNet(
+        miniMapCtx,
+        state.cube,
+        miniMapCanvasEl.width,
+        miniMapCanvasEl.height,
+        8
+      );
+    }
+
+    function toggleMiniMap() {
+      if (!miniMapEl) return;
+      miniMapEl.hidden = !miniMapEl.hidden;
+      if (!miniMapEl.hidden) updateMiniMap();
+    }
+
+    function toggleHelp() {
+      if (!helpPopoverEl) return;
+      helpPopoverEl.hidden = !helpPopoverEl.hidden;
+    }
+
+    function closeHelp() {
+      if (helpPopoverEl) helpPopoverEl.hidden = true;
+    }
+
+    function closeMiniMap() {
+      if (miniMapEl) miniMapEl.hidden = true;
+    }
+
     // Called the instant isSolved(cube) becomes true after a player move.
     function onSolved() {
       if (app.audio && typeof app.audio.playSolve === "function") app.audio.playSolve();
+      spawnCelebration();
+      showSolvedModal();
       updateHud();
     }
 
@@ -213,23 +414,36 @@
       }
       state.wasSolved = solvedNow;
       updateHud();
+      // Keep the 2D net mini-map in sync with the landed move (no-op while
+      // the mini-map is hidden).
+      updateMiniMap();
       pump();
     }
 
-    // One animation frame. `now` is a timestamp in ms (rAF convention).
+    // One animation frame. `now` is a timestamp in ms (rAF convention). The
+    // frame keeps running while a slice turn animates or while the solved
+    // celebration (particles / pulse) is still alive.
     function tick(now) {
       rafId = null;
-      if (!state.activeTurn) return;
+      const celebrating = state.particles.length > 0 || !!state.pulse;
+      if (!state.activeTurn && !celebrating) return;
       if (lastTime === null) lastTime = now;
       const dt = (now - lastTime) / 1000;
       lastTime = now;
-      state.activeTurn.progress += dt / app.config.ANIMATION_DURATION;
-      if (state.activeTurn.progress >= 1) {
-        finishTurn();
+      if (state.activeTurn) {
+        state.activeTurn.progress += dt / app.config.ANIMATION_DURATION;
+        if (state.activeTurn.progress >= 1) {
+          finishTurn();
+        }
+      }
+      if (state.particles.length > 0 || state.pulse) {
+        updateCelebration(dt);
       }
       draw();
       if (state.timer.running) updateHud();
-      if (state.activeTurn) scheduleFrame();
+      if (state.activeTurn || state.particles.length > 0 || state.pulse) {
+        scheduleFrame();
+      }
     }
 
     // Queue a move ("R", "U'", "F2", ...) for animated execution. `kind` is
@@ -237,9 +451,14 @@
     // bookkeeping in finishTurn().
     function queueMove(move, kind) {
       const k = kind || "forward";
+      // A new player move dismisses the solved summary: the player is solving
+      // again, so the modal would only be in the way.
+      if (k === "forward") {
+        hideSolvedModal();
+        // The first player move after a scramble starts the clock.
+        startTimer();
+      }
       state.moveQueue.push({ move, kind: k });
-      // The first player move after a scramble starts the clock.
-      if (k === "forward") startTimer();
       pump();
     }
 
@@ -273,6 +492,8 @@
       state.moves = 0;
       state.wasSolved = true;
       resetTimer();
+      clearCelebration();
+      hideSolvedModal();
       if (app.audio && typeof app.audio.playScramble === "function") {
         app.audio.playScramble();
       }
@@ -283,6 +504,7 @@
       }
       pump();
       updateHud();
+      updateMiniMap();
     }
 
     // Reset: back to a solved cube with empty history, counter and timer.
@@ -295,7 +517,10 @@
       state.moves = 0;
       state.wasSolved = true;
       resetTimer();
+      clearCelebration();
+      hideSolvedModal();
       updateHud();
+      updateMiniMap();
       draw();
     }
 
@@ -482,6 +707,41 @@
       if (btnUndo) btnUndo.addEventListener("click", undo);
       if (btnRedo) btnRedo.addEventListener("click", redo);
       if (muteBtnEl) muteBtnEl.addEventListener("click", toggleMute);
+
+      // Milestone 5 UI: solved summary modal, help popover, net mini-map.
+      // Every element stays optional, exactly like the HUD above.
+      solveModalEl = app.document.getElementById("solve-modal");
+      modalTimeEl = app.document.getElementById("modal-time");
+      modalMovesEl = app.document.getElementById("modal-moves");
+      modalTpsEl = app.document.getElementById("modal-tps");
+      modalBestEl = app.document.getElementById("modal-best");
+      modalBadgeEl = app.document.getElementById("modal-badge");
+      const btnModalScramble = app.document.getElementById("btn-modal-scramble");
+      const btnModalClose = app.document.getElementById("btn-modal-close");
+      if (btnModalScramble) {
+        btnModalScramble.addEventListener("click", () => {
+          hideSolvedModal();
+          scramble();
+        });
+      }
+      if (btnModalClose) btnModalClose.addEventListener("click", hideSolvedModal);
+
+      helpPopoverEl = app.document.getElementById("help-popover");
+      const btnHelp = app.document.getElementById("btn-help");
+      const btnHelpClose = app.document.getElementById("btn-help-close");
+      if (btnHelp) btnHelp.addEventListener("click", toggleHelp);
+      if (btnHelpClose) btnHelpClose.addEventListener("click", closeHelp);
+
+      miniMapEl = app.document.getElementById("mini-map");
+      miniMapCanvasEl = app.document.getElementById("mini-map-canvas");
+      if (miniMapCanvasEl && typeof miniMapCanvasEl.getContext === "function") {
+        miniMapCtx = miniMapCanvasEl.getContext("2d");
+      }
+      const btnMiniToggle = app.document.getElementById("btn-mini-toggle");
+      const btnMiniClose = app.document.getElementById("btn-mini-close");
+      if (btnMiniToggle) btnMiniToggle.addEventListener("click", toggleMiniMap);
+      if (btnMiniClose) btnMiniClose.addEventListener("click", closeMiniMap);
+
       // Restore the persisted mute flag, if any.
       if (app.audio && typeof app.audio.isMuted === "function" && app.audio.isMuted()) {
         state.muted = true;

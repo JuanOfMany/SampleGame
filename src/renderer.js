@@ -467,6 +467,58 @@
     ctx.restore();
   }
 
+  // ---- 2D unfolded net mini-map (Milestone 5) ----
+
+  // Map a sticker (cubie position + face normal) to its (col, row) cell in the
+  // 12x9 unfolded cross: U above F, L F R B in a row, D below F.
+  //   U (+y): col = x + 4, row = z + 1   (front edge of U meets top of F)
+  //   F (+z): col = x + 4, row = 4 - y
+  //   L (-x): col = z + 1, row = 4 - y   (front edge of L meets left of F)
+  //   R (+x): col = 7 - z, row = 4 - y   (front edge of R meets right of F)
+  //   B (-z): col = 10 - x, row = 4 - y  (B unfolds right of R)
+  //   D (-y): col = x + 4, row = 7 - z   (front edge of D meets bottom of F)
+  function netCellFor(pos, normal) {
+    if (normal.y === 1) return { col: pos.x + 4, row: pos.z + 1 };
+    if (normal.y === -1) return { col: pos.x + 4, row: 7 - pos.z };
+    if (normal.z === 1) return { col: pos.x + 4, row: 4 - pos.y };
+    if (normal.z === -1) return { col: 10 - pos.x, row: 4 - pos.y };
+    if (normal.x === -1) return { col: pos.z + 1, row: 4 - pos.y };
+    return { col: 7 - pos.z, row: 4 - pos.y }; // normal.x === 1
+  }
+
+  // Draw the cube as a flat 2D unfolded net. The 12x9 grid is centred inside
+  // width x height with `pad` pixels of margin. Each sticker gets a dark cell
+  // background plus a rounded coloured sticker, matching the 3D renderer's
+  // 0.96 body / 0.84 sticker proportions.
+  function drawNet(ctx, cube, width, height, pad) {
+    pad = pad || 0;
+    const cell = Math.min((width - pad * 2) / 12, (height - pad * 2) / 9);
+    const ox = (width - cell * 12) / 2;
+    const oy = (height - cell * 9) / 2;
+    ctx.clearRect(0, 0, width, height);
+    const stickerSize = cell * (0.84 / 0.96);
+    const inset = (cell - stickerSize) / 2;
+    for (const cubie of cube.cubies) {
+      for (const s of cubie.stickers) {
+        const c = netCellFor(cubie.pos, s.normal);
+        const x = ox + c.col * cell;
+        const y = oy + c.row * cell;
+        // Dark face background first, sticker on top (same order as render()).
+        ctx.fillStyle = CONFIG.BODY_COLOR;
+        ctx.fillRect(x, y, cell, cell);
+        const pts = [
+          { x: x + inset, y: y + inset },
+          { x: x + inset + stickerSize, y: y + inset },
+          { x: x + inset + stickerSize, y: y + inset + stickerSize },
+          { x: x + inset, y: y + inset + stickerSize },
+        ];
+        roundedQuadPath(ctx, pts, stickerSize * 0.16);
+        ctx.fillStyle = shadeColor(s.color, faceBrightness(s.normal));
+        ctx.fill();
+      }
+    }
+  }
+
   const api = {
     buildCamera,
     rotatePoint,
@@ -485,6 +537,8 @@
     shadeColor,
     roundedQuadPath,
     render,
+    netCellFor,
+    drawNet,
     LIGHT_DIR,
     CUBE_EXTENT,
     CUBE_CORNERS,
