@@ -331,15 +331,66 @@
     return targets;
   }
 
+  // Shortest distance from a point to the edges of a polygon. `pt` and every
+  // `poly` entry are {x, y} pairs in the same coordinate space.
+  function distToPolygonEdges(pt, poly) {
+    let best = Infinity;
+    const n = poly.length;
+    for (let i = 0, j = n - 1; i < n; j = i++) {
+      const a = poly[j];
+      const b = poly[i];
+      const abx = b.x - a.x;
+      const aby = b.y - a.y;
+      const l2 = abx * abx + aby * aby;
+      let t = l2 > 0 ? ((pt.x - a.x) * abx + (pt.y - a.y) * aby) / l2 : 0;
+      t = Math.max(0, Math.min(1, t));
+      best = Math.min(
+        best,
+        Math.hypot(pt.x - (a.x + abx * t), pt.y - (a.y + aby * t))
+      );
+    }
+    return best;
+  }
+
   // Hit-test a screen point (CSS pixels relative to the canvas) against the
   // rendered sticker quads. Returns { cubie, normal } of the topmost sticker
   // under the point, or null when the point is on the background.
-  function hitTestSticker(cube, camera, width, height, x, y, activeTurn) {
+  //
+  // `margin` (CSS pixels, default 0) lets a near-miss still resolve to a
+  // sticker: when the point is not inside any sticker but sits within
+  // max(margin, 0.2 * longest projected sticker edge) of the nearest sticker
+  // polygon, that sticker is returned. This makes drags that start on the dark
+  // gap between stickers (or just off the cube edge) turn a layer instead of
+  // orbiting the camera. Polygons are never enlarged, so exact hits are
+  // unchanged.
+  function hitTestSticker(cube, camera, width, height, x, y, activeTurn, margin) {
     const pt = { x, y };
-    for (const t of buildHitTargets(cube, camera, width, height, activeTurn)) {
+    const targets = buildHitTargets(cube, camera, width, height, activeTurn);
+    for (const t of targets) {
       if (pointInPolygon(pt, t.polygon)) {
         return { cubie: t.cubie, normal: t.normal };
       }
+    }
+    const reach = Math.max(margin || 0, 0);
+    let best = null;
+    let bestDist = Infinity;
+    let longest = 0;
+    for (const t of targets) {
+      const poly = t.polygon;
+      const n = poly.length;
+      for (let i = 0; i < n; i++) {
+        const a = poly[i];
+        const b = poly[(i + 1) % n];
+        longest = Math.max(longest, Math.hypot(b.x - a.x, b.y - a.y));
+      }
+      const d = distToPolygonEdges(pt, poly);
+      if (d < bestDist) {
+        bestDist = d;
+        best = t;
+      }
+    }
+    if (best && bestDist <= Math.max(reach, 0.2 * longest)) {
+      return { cubie: best.cubie, normal: best.normal };
     }
     return null;
   }
@@ -566,6 +617,7 @@
     faceCorners,
     buildFaces,
     pointInPolygon,
+    distToPolygonEdges,
     buildHitTargets,
     hitTestSticker,
     fitCamera,

@@ -48,6 +48,7 @@
   5. Layer = the `cubiePos` value on that axis.
 - Dragging the empty background, or right-dragging anywhere, orbits the camera. Clamp pitch to -1.35..1.35. Disable the right-click menu on the canvas.
 - Hit-test with point-in-polygon in CSS pixels, not device pixels.
+- `hitTestSticker` takes an optional `margin` (CSS px, default 0). Exact point-in-polygon hits are unchanged; if the point is inside no sticker but within `max(margin, 0.2 * longest projected sticker edge)` of the nearest sticker polygon, that sticker is returned, so a drag starting on the dark gap between stickers turns a layer instead of orbiting. Polygons are never enlarged. `stickerAt` in main.js passes margin 20 for touch/pen and 6 for mouse; hover and pointerdown both use it.
 
 ## 4. Rendering (`src/renderer.js`)
 - Scale the canvas by `devicePixelRatio`. Screen Y points down, so flip Y when projecting.

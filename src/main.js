@@ -620,9 +620,13 @@
       return { x: e.clientX - rect.left, y: e.clientY - rect.top };
     }
 
-    // The sticker under a pointer event, or null for the background.
+    // The sticker under a pointer event, or null for the background. Touch and
+    // pen get a generous 20px margin so a drag that starts on the dark gap
+    // between stickers (or just off the cube edge) still turns a layer instead
+    // of orbiting; the mouse gets a tighter 6px.
     function stickerAt(e) {
       const pt = canvasPoint(e);
+      const margin = e.pointerType === "mouse" ? 6 : 20;
       return app.renderer.hitTestSticker(
         state.cube,
         state.camera,
@@ -630,7 +634,8 @@
         state.height,
         pt.x,
         pt.y,
-        state.activeTurn
+        state.activeTurn,
+        margin
       );
     }
 

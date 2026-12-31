@@ -16,6 +16,7 @@ const {
   rotateAroundAxis,
   buildFaces,
   pointInPolygon,
+  distToPolygonEdges,
   buildHitTargets,
   hitTestSticker,
   fitCamera,
@@ -1534,6 +1535,162 @@ test("hitTestSticker finds the sticker under a polygon centroid", () => {
   // Background points miss.
   assert.strictEqual(hitTestSticker(cube, cam, 400, 400, 5, 5), null);
   assert.strictEqual(hitTestSticker(cube, cam, 400, 400, 395, 395), null);
+});
+
+test("hitTestSticker margin hits every point of a visible dark body face", () => {
+  // A drag that starts on the dark gap between stickers (or just off the cube
+  // edge) must turn a layer, not orbit the camera. With a margin, every point
+  // of a visible dark body face resolves to a sticker.
+  const cube = createSolvedCube();
+  const base = buildCamera();
+  const yaws = [-0.65, 0.3, 1.9, 3.4];
+  const pitches = [0.45, -0.55, 1.1];
+  const dists = [3.5, 6, 12]; // min, default, max distance
+  const sizes = [[390, 760], [844, 390], [1280, 800]];
+  const us = [0.02, 0.05, 0.5, 0.95, 0.98];
+  for (const yaw of yaws)
+    for (const pitch of pitches)
+      for (const d of dists)
+        for (const [w, h] of sizes) {
+          const cam = Object.assign({}, base, { yaw, pitch, distance: d });
+          const fitted = fitCamera(cam, w, h);
+          const faces = buildFaces(cube, fitted, null);
+          for (const f of faces) {
+            if (f.kind !== "face") continue;
+            // Only faces that carry a sticker sit on the convex hull, so they
+            // are the ones the camera can actually see; interior faces between
+            // cubies are occluded and never reach the screen.
+            const hasSticker = f.cubie.stickers.some(
+              (s) =>
+                s.normal.x === f.normal.x &&
+                s.normal.y === f.normal.y &&
+                s.normal.z === f.normal.z
+            );
+            if (!hasSticker) continue;
+            const poly = f.corners.map((pt) => projectPoint(pt, fitted, w, h));
+            if (poly.some((p) => !p)) continue;
+            for (const u of us)
+              for (const v of us) {
+                const x =
+                  poly[0].x * (1 - u) * (1 - v) +
+                  poly[1].x * u * (1 - v) +
+                  poly[2].x * u * v +
+                  poly[3].x * (1 - u) * v;
+                const y =
+                  poly[0].y * (1 - u) * (1 - v) +
+                  poly[1].y * u * (1 - v) +
+                  poly[2].y * u * v +
+                  poly[3].y * (1 - u) * v;
+                const hit = hitTestSticker(cube, cam, w, h, x, y, null, 20);
+                assert.ok(
+                  hit,
+                  `dark face point must hit: yaw=${yaw} pitch=${pitch} d=${d} ` +
+                    `${w}x${h} cubie=(${f.cubie.pos.x},${f.cubie.pos.y},${f.cubie.pos.z}) ` +
+                    `n=(${f.normal.x},${f.normal.y},${f.normal.z}) u=${u} v=${v}`
+                );
+              }
+          }
+        }
+});
+
+test("hitTestSticker margin still returns the exact sticker under a point", () => {
+  // The margin must not change exact hits: a point inside a sticker returns
+  // that sticker, not a neighbour.
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  const targets = buildHitTargets(cube, cam, 400, 400, null);
+  for (const t of targets) {
+    let cx = 0;
+    let cy = 0;
+    for (const p of t.polygon) {
+      cx += p.x;
+      cy += p.y;
+    }
+    cx /= t.polygon.length;
+    cy /= t.polygon.length;
+    // Centroid plus midpoints toward each vertex: all inside the convex quad.
+    const pts = [{ x: cx, y: cy }];
+    for (const p of t.polygon) {
+      pts.push({ x: (cx + p.x) / 2, y: (cy + p.y) / 2 });
+    }
+    for (const pt of pts) {
+      const hit = hitTestSticker(cube, cam, 400, 400, pt.x, pt.y, null, 20);
+      assert.ok(hit, "a point inside a sticker must hit");
+      assert.strictEqual(hit.cubie, t.cubie, "returns the exact cubie");
+      assert.deepStrictEqual(hit.normal, t.normal, "returns the exact face");
+    }
+  }
+});
+
+test("hitTestSticker margin reaches across the dark gap but not the background", () => {
+  // (104, 123) at the default camera sits ~15px from the nearest sticker and
+  // outside every dark body face (just off the cube edge). It is within the
+  // 20px touch margin but beyond the 0.2*longest-edge floor (~10.4px), so it
+  // hits with margin 20 and misses with margin 0.
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  const W = 400;
+  const H = 400;
+  const x = 104;
+  const y = 123;
+  // Sanity: the point is on the background, not on any sticker or dark face.
+  const targets = buildHitTargets(cube, cam, W, H, null);
+  for (const t of targets) {
+    assert.ok(
+      !pointInPolygon({ x, y }, t.polygon),
+      "test point must not sit on a sticker"
+    );
+  }
+  const fitted = fitCamera(cam, W, H);
+  const faces = buildFaces(cube, fitted, null);
+  for (const f of faces) {
+    if (f.kind !== "face") continue;
+    const poly = f.corners.map((pt) => projectPoint(pt, fitted, W, H));
+    if (poly.some((p) => !p)) continue;
+    assert.ok(
+      !pointInPolygon({ x, y }, poly),
+      "test point must sit outside every dark body face"
+    );
+  }
+  // The point really is ~15px from the nearest sticker: within the 20px touch
+  // margin but beyond the 0.2*longest-edge floor (~10.4px).
+  let nearest = Infinity;
+  for (const t of targets) {
+    nearest = Math.min(nearest, distToPolygonEdges({ x, y }, t.polygon));
+  }
+  assert.ok(nearest > 12 && nearest < 18, `nearest sticker is ~15px away, got ${nearest}`);
+  assert.ok(
+    hitTestSticker(cube, cam, W, H, x, y, null, 20),
+    "15px from a sticker: margin 20 must reach it"
+  );
+  assert.strictEqual(
+    hitTestSticker(cube, cam, W, H, x, y, null, 0),
+    null,
+    "15px from a sticker: margin 0 (floor ~10.4px) must not reach it"
+  );
+});
+
+test("hitTestSticker margin returns null at the canvas corners", () => {
+  // Corners are far background; even with a margin they must miss so drags
+  // started there orbit the camera.
+  const cube = createSolvedCube();
+  const cam = buildCamera();
+  const sizes = [[390, 760], [844, 390], [1280, 800], [400, 400]];
+  for (const [w, h] of sizes) {
+    const corners = [
+      [0, 0],
+      [w - 1, 0],
+      [0, h - 1],
+      [w - 1, h - 1],
+    ];
+    for (const [x, y] of corners) {
+      assert.strictEqual(
+        hitTestSticker(cube, cam, w, h, x, y, null, 20),
+        null,
+        `corner (${x},${y}) at ${w}x${h} must miss`
+      );
+    }
+  }
 });
 
 // ---------- Sticker drag vs orbit (main.js) ----------
