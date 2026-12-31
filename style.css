@@ -19,7 +19,10 @@
 
 html,
 body {
+  /* 100% first as a fallback, then 100dvh where supported so mobile browser
+     chrome (address bar) does not clip or stretch the page. */
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
 }
 
@@ -113,6 +116,8 @@ body {
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  /* No double-tap zoom on touch screens; taps stay instant. */
+  touch-action: manipulation;
   transition: background 120ms ease, border-color 120ms ease, transform 80ms ease;
 }
 
@@ -171,6 +176,7 @@ body {
   cursor: pointer;
   padding: 2px 6px;
   border-radius: 6px;
+  touch-action: manipulation;
 }
 
 .popover-close:hover {
@@ -351,4 +357,71 @@ body {
   display: flex;
   justify-content: center;
   gap: 10px;
+}
+
+/* ---- Mobile layout (phones, max-width 640px) ----
+   The title gives way to the stats, the action buttons move to a bottom bar
+   that fits a 360px-wide screen, and every overlay is kept inside the
+   viewport. Layout only: mouse, touch and keyboard controls all stay active
+   at every screen size. */
+@media (max-width: 640px) {
+  #game-title {
+    display: none;
+  }
+
+  /* Stats stay at the top, centered now that the title is gone. */
+  #hud {
+    justify-content: center;
+    padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+  }
+
+  /* Action buttons become a bottom bar: three equal columns in two rows fit
+     a 360px-wide screen without overflow, and every button is at least 44px
+     tall for comfortable touch targets. */
+  #hud-right {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
+    background: linear-gradient(to top, rgba(10, 13, 19, 0.9), rgba(10, 13, 19, 0));
+    z-index: 25;
+  }
+
+  #hud-right .hud-btn {
+    min-height: 44px;
+    min-width: 0;
+    padding: 6px 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  /* The Net toggle and the mini-map sit above the bottom bar (bar height:
+     8px padding + 44px row + 8px gap + 44px row + 8px padding = 112px),
+     clear of the home-indicator safe area. */
+  .mini-map-toggle {
+    right: 12px;
+    bottom: calc(116px + env(safe-area-inset-bottom));
+  }
+
+  .mini-map {
+    right: 12px;
+    bottom: calc(116px + env(safe-area-inset-bottom));
+  }
+
+  /* The help popover is width-constrained and scrolls when it would be
+     taller than the space between the stats and the bottom bar. */
+  .popover {
+    left: 12px;
+    right: 12px;
+    top: 56px;
+    width: auto;
+    max-width: 320px;
+    max-height: calc(100dvh - 190px);
+    overflow-y: auto;
+  }
 }

@@ -2767,6 +2767,114 @@ test("end-to-end: scramble then apply the inverse scramble solves and records a 
   }
 });
 
+// ---------- Mobile layout (style.css + index.html, text assertions) ----------
+
+const fs = require("fs");
+const path = require("path");
+const CSS = fs.readFileSync(path.join(__dirname, "..", "style.css"), "utf8");
+const HTML = fs.readFileSync(path.join(__dirname, "..", "index.html"), "utf8");
+
+// Extract the body of a @media block by brace matching, so assertions can
+// check what the narrow-screen rules actually contain.
+function mediaBlock(query) {
+  const idx = CSS.indexOf(query);
+  assert.ok(idx !== -1, "stylesheet contains " + query);
+  const open = CSS.indexOf("{", idx);
+  let depth = 0;
+  for (let i = open; i < CSS.length; i++) {
+    if (CSS[i] === "{") depth++;
+    else if (CSS[i] === "}") {
+      depth--;
+      if (depth === 0) return CSS.slice(open + 1, i);
+    }
+  }
+  throw new Error("unbalanced braces after " + query);
+}
+
+test("mobile: narrow screens hide the title and keep the stats at the top", () => {
+  const mobile = mediaBlock("@media (max-width: 640px)");
+  assert.ok(
+    /#game-title\s*{[^}]*display:\s*none/.test(mobile),
+    "the game title is hidden on narrow screens"
+  );
+  // The stats (#hud-center) must not be hidden anywhere in the mobile block.
+  assert.ok(
+    !/#hud-center\s*{[^}]*display:\s*none/.test(mobile),
+    "move counter and timer stay visible at the top"
+  );
+});
+
+test("mobile: the bottom button bar fits 360px with 44px touch targets", () => {
+  const mobile = mediaBlock("@media (max-width: 640px)");
+  // The action buttons move to a fixed bottom bar laid out in equal columns
+  // (3 x 2 rows fits a 360px-wide screen without overflow).
+  assert.ok(
+    /#hud-right\s*{[^}]*position:\s*fixed/.test(mobile) &&
+      /#hud-right\s*{[^}]*bottom:\s*0/.test(mobile),
+    "the button group becomes a fixed bottom bar"
+  );
+  assert.ok(
+    /#hud-right\s*{[^}]*grid-template-columns:\s*repeat\(3,\s*1fr\)/.test(mobile),
+    "the bar uses three equal columns so it fits 360px"
+  );
+  assert.ok(
+    /min-height:\s*44px/.test(mobile),
+    "bar buttons are at least 44px tall"
+  );
+});
+
+test("mobile: Net toggle, mini-map and help popover stay inside the screen", () => {
+  const mobile = mediaBlock("@media (max-width: 640px)");
+  // The Net toggle and mini-map are repositioned above the bottom bar,
+  // clear of the home-indicator safe area.
+  assert.ok(
+    /\.mini-map-toggle\s*{[^}]*bottom:/.test(mobile),
+    "the Net toggle sits above the bottom bar"
+  );
+  assert.ok(
+    /\.mini-map\s*{[^}]*bottom:/.test(mobile),
+    "the mini-map sits above the bottom bar"
+  );
+  assert.ok(
+    /env\(safe-area-inset-bottom\)/.test(mobile),
+    "bottom offsets respect the safe area"
+  );
+  // The help popover is width-constrained and scrollable so it never
+  // overflows a narrow screen.
+  assert.ok(
+    /\.popover\s*{[^}]*(max-width|left:)[^}]*}/.test(mobile),
+    "the help popover is constrained to the screen width"
+  );
+  assert.ok(
+    /\.popover\s*{[^}]*overflow-y:\s*auto/.test(mobile),
+    "the help popover scrolls when taller than the screen"
+  );
+});
+
+test("mobile: dvh height with 100% fallback, viewport-fit, touch-action and touch help", () => {
+  // 100dvh must come after the 100% fallback so old browsers keep working.
+  const h100 = CSS.indexOf("height: 100%;");
+  const hdvh = CSS.indexOf("height: 100dvh;");
+  assert.ok(h100 !== -1, "a 100% height fallback exists");
+  assert.ok(hdvh !== -1, "a 100dvh height exists");
+  assert.ok(h100 < hdvh, "the 100% fallback is declared before 100dvh");
+  // viewport-fit=cover lets the page extend into the safe areas.
+  assert.ok(
+    /viewport[^>]*viewport-fit=cover/.test(HTML),
+    "the viewport meta uses viewport-fit=cover"
+  );
+  // Buttons must not trigger double-tap zoom on touch screens.
+  assert.ok(
+    /\.hud-btn\s*{[^}]*touch-action:\s*manipulation/.test(CSS),
+    "HUD buttons use touch-action: manipulation"
+  );
+  // The help popover documents the touch controls.
+  assert.ok(
+    /touch/i.test(HTML) && /pinch/i.test(HTML),
+    "the help text mentions touch and pinch controls"
+  );
+});
+
 // ---------- Summary ----------
 
 console.log("\n" + passed + " passed, " + failures.length + " failed");
