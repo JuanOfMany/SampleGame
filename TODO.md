@@ -30,7 +30,7 @@
 - [x] Run `node tests/run-tests.js` and check off Milestone 4.
 
 ## Milestone 5: Solved Celebration, Personal Best Records & Visual Polish
-- [ ] Add a celebratory particle burst + glowing pulse animation when the player solves a scrambled cube, along with a clean **Solved Summary Modal** displaying Solve Time, Total Moves, Turns Per Second (TPS), and Best Time (`localStorage` key `chronocube_best_time`).
-- [ ] Add a subtle **2D Unfolded Net Mini-Map** toggle in the bottom-right corner (helpful for inspecting the back faces without orbiting) and a collapsible **Controls & Notation Help** popover.
-- [ ] Run full end-to-end simulation tests in `tests/run-tests.js` (simulating scramble -> undo/redo -> solve -> high score state) to verify zero errors.
-- [ ] Run `node tests/run-tests.js` and check off Milestone 5.
+- [x] Add a celebratory particle burst + glowing pulse animation when the player solves a scrambled cube, along with a clean **Solved Summary Modal** displaying Solve Time, Total Moves, Turns Per Second (TPS), and Best Time (`localStorage` key `chronocube_best_time`).
+- [x] Add a subtle **2D Unfolded Net Mini-Map** toggle in the bottom-right corner (helpful for inspecting the back faces without orbiting) and a collapsible **Controls & Notation Help** popover.
+- [x] Run full end-to-end simulation tests in `tests/run-tests.js` (simulating scramble -> undo/redo -> solve -> high score state) to verify zero errors.
+- [x] Run `node tests/run-tests.js` and check off Milestone 5.
