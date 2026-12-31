@@ -48,6 +48,7 @@
   5. Layer = the `cubiePos` value on that axis.
 - Dragging the empty background, or right-dragging anywhere, orbits the camera. Clamp pitch to -1.35..1.35. Disable the right-click menu on the canvas.
 - Hit-test with point-in-polygon in CSS pixels, not device pixels.
+- `hitTestSticker` takes an optional `margin` (CSS px, default 0). Exact point-in-polygon hits are unchanged; if the point is inside no sticker but within `max(margin, 0.2 * longest projected sticker edge)` of the nearest sticker polygon, that sticker is returned, so a drag starting on the dark gap between stickers turns a layer instead of orbiting. Polygons are never enlarged. `stickerAt` in main.js passes margin 20 for touch/pen and 6 for mouse; hover and pointerdown both use it.
 
 ## 4. Rendering (`src/renderer.js`)
 - Scale the canvas by `devicePixelRatio`. Screen Y points down, so flip Y when projecting.
@@ -75,6 +76,8 @@
 - When the item works, change it to `- [x]`, then run `git add -A` and `git commit` with a clear message.
 - After 3 failed attempts, change the item to `- [!]`, explain why in BLOCKED.md, make sure the tests still pass, and commit.
 - Never delete, skip or weaken a test.
-- After each commit, push the current branch. If it has no upstream, use `git push -u origin <branch>`. Never force-push, delete remote branches, or discard work you did not create. Never use the internet or edit files outside this folder.- Shell access is limited. Use your built-in read, glob, grep and edit tools for files. Use the shell only for node, git. If a command is denied, do not retry it; use another way.
+- After each commit, push the current branch. If it has no upstream, use `git push -u origin <branch>`. Never force-push, delete remote branches, or discard work you did not create. Never use the internet except for git push and gh pr or edit files outside this folder.- Shell access is limited. Use your built-in read, glob, grep and edit tools for files. Use the shell only for node, git and gh pr. If a command is denied, do not retry it; use another way.
 
 - Keep thinking short. Write files in pieces of under 150 lines, saving each piece before starting the next.
+
+- When a task is finished and all tests pass, open a pull request into main with `gh pr create --base main --title ... --body ...`. If one is already open for this branch, just push. Never push to main or merge a pull request; the user does that.
