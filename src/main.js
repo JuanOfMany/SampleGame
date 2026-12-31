@@ -421,12 +421,14 @@
     }
 
     // One animation frame. `now` is a timestamp in ms (rAF convention). The
-    // frame keeps running while a slice turn animates or while the solved
-    // celebration (particles / pulse) is still alive.
+    // frame keeps running while a slice turn animates, while the solved
+    // celebration (particles / pulse) is alive, or while the solve clock runs.
     function tick(now) {
       rafId = null;
       const celebrating = state.particles.length > 0 || !!state.pulse;
-      if (!state.activeTurn && !celebrating) return;
+      // Keep the loop alive while the solve clock runs, even with nothing
+      // animating, so the HUD clock keeps advancing.
+      if (!state.activeTurn && !celebrating && !state.timer.running) return;
       if (lastTime === null) lastTime = now;
       const dt = (now - lastTime) / 1000;
       lastTime = now;
@@ -441,7 +443,12 @@
       }
       draw();
       if (state.timer.running) updateHud();
-      if (state.activeTurn || state.particles.length > 0 || state.pulse) {
+      if (
+        state.activeTurn ||
+        state.particles.length > 0 ||
+        state.pulse ||
+        state.timer.running
+      ) {
         scheduleFrame();
       }
     }

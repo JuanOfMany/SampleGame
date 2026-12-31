@@ -1811,6 +1811,36 @@ test("HUD: timer arms after scramble, starts on first move, stops on solve", () 
   assert.strictEqual(game.state.timer.elapsedMs >= 0, true);
 });
 
+test("HUD: clock keeps ticking while the timer runs and nothing animates", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, hud } = makeGame(win);
+
+  // Scramble and let it finish so the timer is armed.
+  game.scramble();
+  rafAt(win, 0);
+  for (let t = 20; t <= 5000; t += 20) rafAt(win, t);
+  assert.strictEqual(game.state.timer.armed, true, "timer armed after scramble");
+
+  // The first forward move starts the clock. Let it land.
+  game.queueMove("R", "forward");
+  rafAt(win, 5100);
+  rafAt(win, 5300);
+  assert.strictEqual(game.state.timer.running, true, "timer running");
+  assert.strictEqual(game.state.activeTurn, null, "nothing animating");
+  assert.strictEqual(game.state.moveQueue.length, 0, "queue empty");
+
+  // With nothing animating the loop would normally stop, but the clock must
+  // keep advancing. Drive frames well past the move and check the HUD text.
+  // startMs was 5000, so at t=7000 the clock reads 2.00s.
+  rafAt(win, 6000);
+  rafAt(win, 7000);
+  assert.strictEqual(
+    hud["solve-timer"].textContent,
+    "0:02.00",
+    "clock text reflects elapsed time while running"
+  );
+});
+
 test("HUD: undo/redo keeps history and redoStack consistent", () => {
   const win = makeFakeWindowWithRaf();
   const { game } = makeGame(win);
