@@ -75,6 +75,8 @@
 - When the item works, change it to `- [x]`, then run `git add -A` and `git commit` with a clear message.
 - After 3 failed attempts, change the item to `- [!]`, explain why in BLOCKED.md, make sure the tests still pass, and commit.
 - Never delete, skip or weaken a test.
-- After each commit, push the current branch. If it has no upstream, use `git push -u origin <branch>`. Never force-push, delete remote branches, or discard work you did not create. Never use the internet or edit files outside this folder.- Shell access is limited. Use your built-in read, glob, grep and edit tools for files. Use the shell only for node, git. If a command is denied, do not retry it; use another way.
+- After each commit, push the current branch. If it has no upstream, use `git push -u origin <branch>`. Never force-push, delete remote branches, or discard work you did not create. Never use the internet except for git push and gh pr or edit files outside this folder.- Shell access is limited. Use your built-in read, glob, grep and edit tools for files. Use the shell only for node, git and gh pr. If a command is denied, do not retry it; use another way.
 
 - Keep thinking short. Write files in pieces of under 150 lines, saving each piece before starting the next.
+
+- When a task is finished and all tests pass, open a pull request into main with `gh pr create --base main --title ... --body ...`. If one is already open for this branch, just push. Never push to main or merge a pull request; the user does that.
