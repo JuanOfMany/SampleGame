@@ -420,6 +420,13 @@
       pump();
     }
 
+    // Fast-forward every animating or queued move so the board is idle and
+    // the cube state matches the final position of each layer. Called before
+    // hit testing and undo/redo so a moving layer lands first.
+    function settle() {
+      while (state.activeTurn) finishTurn();
+    }
+
     // One animation frame. `now` is a timestamp in ms (rAF convention). The
     // frame keeps running while a slice turn animates, while the solved
     // celebration (particles / pulse) is alive, or while the solve clock runs.
@@ -487,14 +494,19 @@
     }
 
     function undo() {
-      if (scramblePlaying() || !idle() || state.history.length === 0) return;
+      if (scramblePlaying()) return;
+      // Land any moving layer first so the history stacks match the cube.
+      settle();
+      if (!idle() || state.history.length === 0) return;
       const move = state.history.pop();
       state.redoStack.push(move);
       queueMove(app.cubeMath.invertMove(move), "undo");
     }
 
     function redo() {
-      if (scramblePlaying() || !idle() || state.redoStack.length === 0) return;
+      if (scramblePlaying()) return;
+      settle();
+      if (!idle() || state.redoStack.length === 0) return;
       const move = state.redoStack.pop();
       queueMove(move, "redo");
     }
@@ -593,6 +605,9 @@
     function onMouseDown(e) {
       e.preventDefault();
       if (e.button === 0) {
+        // Land any moving layer first so the hit test matches the final cube
+        // state. Never fast-forward a scramble: player input is ignored then.
+        if (!scramblePlaying()) settle();
         const hit = stickerAt(e);
         if (hit) {
           drag = { mode: "sticker", button: 0, x: e.clientX, y: e.clientY, hit };

@@ -1753,26 +1753,79 @@ test("undo with an empty history and redo with an empty stack do nothing", () =>
   assert.strictEqual(isSolved(game.state.cube), true);
 });
 
-test("undo and redo are ignored while moves are still animating", () => {
+test("undo and redo settle the animating queue before acting", () => {
   const win = makeFakeWindowWithRaf();
   const { game } = makeGame(win);
   const keys = win._listeners.keydown;
 
   keys(fakeKeyEvent("r"));
   keys(fakeKeyEvent("u")); // U waits behind R
-  // R is mid-animation; Z must not run yet.
-  keys(fakeKeyEvent("z"));
+  // R is mid-animation; U is still waiting.
   assert.strictEqual(game.state.activeTurn.move, "R", "R still animating");
-  assert.strictEqual(game.state.moveQueue.length, 1, "U still waiting, Z ignored");
+  assert.strictEqual(game.state.moveQueue.length, 1, "U still waiting");
 
-  // Finish R and U; the board is idle again and Z now undoes U.
+  // Z settles the queue first: R and U land instantly, then U is undone.
+  keys(fakeKeyEvent("z"));
+  assert.strictEqual(game.state.activeTurn.move, "U'", "undo runs after settling");
+  assert.strictEqual(game.state.moveQueue.length, 0, "queue fully drained");
+  assert.deepStrictEqual(game.state.history, ["R"], "R and U landed; U was undone");
+  assert.deepStrictEqual(game.state.redoStack, ["U"]);
+
+  // R and U are already applied to the cube; the pending U' has not landed.
+  const mid = createSolvedCube();
+  applyAlgorithm(mid, "R U");
+  const got = game.state.cube;
+  for (let i = 0; i < got.cubies.length; i++) {
+    assert.deepStrictEqual(got.cubies[i].pos, mid.cubies[i].pos);
+  }
+
+  // Let the undo land: the cube is back to just R applied.
   win._raf(0);
   win._raf(200);
-  win._raf(400);
-  win._raf(600);
   assert.strictEqual(game.state.activeTurn, null);
-  keys(fakeKeyEvent("z"));
-  assert.strictEqual(game.state.activeTurn.move, "U'", "Z undoes the last move");
+  const after = createSolvedCube();
+  applyAlgorithm(after, "R");
+  for (let i = 0; i < got.cubies.length; i++) {
+    assert.deepStrictEqual(got.cubies[i].pos, after.cubies[i].pos);
+  }
+  assert.deepStrictEqual(game.state.history, ["R"]);
+  assert.deepStrictEqual(game.state.redoStack, ["U"]);
+});
+
+test("mousedown settles the animating queue before hit testing", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+  const keys = win._listeners.keydown;
+
+  keys(fakeKeyEvent("r"));
+  keys(fakeKeyEvent("u")); // U waits behind R
+  assert.strictEqual(game.state.activeTurn.move, "R");
+
+  // Clicking the background settles the queue first: R and U land instantly,
+  // so hit testing (and any following drag) sees the final cube state.
+  canvas._listeners.mousedown(fakeMouseEvent(5, 5, 0));
+  assert.strictEqual(game.state.activeTurn, null, "queue settled by the click");
+  assert.strictEqual(game.state.moveQueue.length, 0);
+  const expected = createSolvedCube();
+  applyAlgorithm(expected, "R U");
+  const got = game.state.cube;
+  for (let i = 0; i < got.cubies.length; i++) {
+    assert.deepStrictEqual(got.cubies[i].pos, expected.cubies[i].pos);
+  }
+});
+
+test("mousedown does not settle the queue while a scramble plays", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, canvas } = makeGame(win);
+
+  game.scramble();
+  assert.strictEqual(game.state.activeTurn.kind, "scramble");
+  const queuedBefore = game.state.moveQueue.length;
+
+  // Player input must not fast-forward the scramble (see the scramble guard).
+  canvas._listeners.mousedown(fakeMouseEvent(5, 5, 0));
+  assert.strictEqual(game.state.activeTurn.kind, "scramble", "scramble still playing");
+  assert.strictEqual(game.state.moveQueue.length, queuedBefore, "queue untouched");
 });
 
 // ---------------------------------------------------------------------------
