@@ -153,6 +153,16 @@
   // slab, so slab ordering keeps the three layers separated and glitch-free.
   function buildFaces(cube, camera, activeTurn) {
     const camDir = cameraDirection(camera);
+    // World position of the camera. `camDir` points from the cube centre
+    // toward the camera, so the camera sits at `distance * camDir`. The
+    // perspective visibility test below needs the real position, not just the
+    // direction: with the camera only a few units away, a single fixed view
+    // direction keeps faces the camera actually sees from behind.
+    const camPos = {
+      x: camDir.x * camera.distance,
+      y: camDir.y * camera.distance,
+      z: camDir.z * camera.distance,
+    };
     const axes = ["x", "y", "z"];
 
     // Slab axis and rotation state.
@@ -200,9 +210,6 @@
         for (const normal of NORMALS) {
           // The normal as drawn: rotated with the cubie when it is turning.
           const n = turning ? rotateAroundAxis(normal, rot.axis, rot.angle) : normal;
-          // Skip faces pointing away from the camera.
-          const dot = n.x * camDir.x + n.y * camDir.y + n.z * camDir.z;
-          if (dot <= 0) continue;
 
           // Face centre in the cubie's unrotated frame, then rotated.
           const base = {
@@ -211,6 +218,18 @@
             z: cubie.pos.z + normal.z * CUBIE_HALF,
           };
           const center = turning ? rotateAroundAxis(base, rot.axis, rot.angle) : base;
+
+          // Skip faces the camera sees from behind. The face is visible when
+          // the camera lies on the side its normal points to, i.e. when
+          // dot(normal, cameraPos - faceCenter) > 0. (The old check,
+          // dot(normal, camDir) > 0, is only valid for an infinite camera and
+          // let back faces bleed over the front at close, shallow angles.)
+          const dot =
+            n.x * (camPos.x - center.x) +
+            n.y * (camPos.y - center.y) +
+            n.z * (camPos.z - center.z);
+          if (dot <= 0) continue;
+
           const depth = depthOf(center, camera);
 
           // Corners: build the axis-aligned quad, then rotate it with the cubie.

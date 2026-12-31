@@ -389,6 +389,61 @@ test("buildFaces skips faces pointing away from the camera", () => {
   }
 });
 
+test("buildFaces culls perspective-back-facing faces at a close shallow angle", () => {
+  const cube = createSolvedCube();
+  // Camera close in, looking almost straight at the -X face from the left and
+  // slightly above. A single fixed view direction (the orthographic test) is
+  // not valid for a perspective camera this close: it keeps faces the camera
+  // actually sees from behind, which then bleed over the front face.
+  const cam = buildCamera({ yaw: 1.47, pitch: 0.3, distance: 6 });
+  const camDir = cameraDirection(cam);
+  const camPos = {
+    x: camDir.x * cam.distance,
+    y: camDir.y * cam.distance,
+    z: camDir.z * cam.distance,
+  };
+  const faces = buildFaces(cube, cam);
+
+  const faceOf = (pos, normal) =>
+    faces.find(
+      (f) =>
+        f.cubie.pos.x === pos.x &&
+        f.cubie.pos.y === pos.y &&
+        f.cubie.pos.z === pos.z &&
+        f.normal.x === normal.x &&
+        f.normal.y === normal.y &&
+        f.normal.z === normal.z
+    );
+
+  // The -X (orange) face of the left-centre cubie faces the camera: keep it.
+  assert.ok(
+    faceOf({ x: -1, y: 0, z: 0 }, { x: -1, y: 0, z: 0 }),
+    "camera-facing -X face of (-1,0,0) must be drawn"
+  );
+
+  // The +Z face of the front-centre cubie (0,0,1) sits at z = 1.48 while the
+  // camera is at z ~ 0.58, so the camera is behind that face plane. The old
+  // fixed-direction check (dot(n, camDir) = +0.096) wrongly kept it and a green
+  // sticker bled over the red face; it must now be culled.
+  assert.ok(
+    !faceOf({ x: 0, y: 0, z: 1 }, { x: 0, y: 0, z: 1 }),
+    "back-facing +Z face of (0,0,1) must be culled"
+  );
+
+  // No emitted face may be back-facing with respect to the real camera position.
+  for (const f of faces) {
+    const c = f.center;
+    const dot =
+      f.normal.x * (camPos.x - c.x) +
+      f.normal.y * (camPos.y - c.y) +
+      f.normal.z * (camPos.z - c.z);
+    assert.ok(
+      dot > 0,
+      "emitted a perspective-back-facing face: " + JSON.stringify(f.normal)
+    );
+  }
+});
+
 test("buildFaces draws slabs farthest to nearest", () => {
   const cube = createSolvedCube();
   const cam = buildCamera();
