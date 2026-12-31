@@ -357,14 +357,20 @@
   }
 
   // Return a copy of the camera whose fov makes the idle cube fill about 60%
-  // of the shorter canvas side. Projected extent scales linearly with fov, so
-  // one pass over the 8 corners gives the exact factor.
+  // of the shorter canvas side. The fit is computed from the DEFAULT camera
+  // orientation and distance, so the fov depends only on the canvas size and
+  // stays fixed while the player orbits or zooms. That is what makes wheel
+  // zoom work: scaling camera.distance really changes the projected size
+  // instead of being cancelled out by a re-fit that shrinks the fov. Projected
+  // extent scales linearly with fov, so one pass over the 8 corners gives the
+  // exact factor.
   function fitCamera(camera, width, height) {
+    const def = buildCamera();
     const minSide = Math.min(width, height);
     let maxRatio = 0;
     for (const c of CUBE_CORNERS) {
-      const r = rotatePoint(c, camera.yaw, camera.pitch);
-      const depth = camera.distance - r.z;
+      const r = rotatePoint(c, def.yaw, def.pitch);
+      const depth = def.distance - r.z;
       if (depth <= 0.1) continue;
       maxRatio = Math.max(
         maxRatio,

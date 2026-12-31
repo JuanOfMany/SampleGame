@@ -648,6 +648,44 @@ test("fitCamera scales fov with canvas size", () => {
   );
 });
 
+test("a smaller camera distance makes the cube project larger (zoom)", () => {
+  const cam = fitCamera(buildCamera(), 800, 600);
+  // The fit is fixed per canvas size, so zooming must not change the fov.
+  // (If it did, the zoom would be cancelled out by the re-fit.)
+  const zoomed = fitCamera(
+    Object.assign({}, cam, { distance: cam.distance / 2 }),
+    800,
+    600
+  );
+  assert.strictEqual(zoomed.fov, cam.fov, "fov stays fixed when zooming");
+  // A smaller distance projects every corner farther from the screen centre.
+  for (const c of CUBE_CORNERS) {
+    const a = projectPoint(c, cam, 800, 600);
+    const b = projectPoint(c, zoomed, 800, 600);
+    assert.ok(a !== null && b !== null, "all corners stay in front of the camera");
+    const da = Math.hypot(a.x - 400, a.y - 300);
+    const db = Math.hypot(b.x - 400, b.y - 300);
+    assert.ok(db > da, "the zoomed projection is larger");
+  }
+  // Hit testing uses the same camera as drawing: a zoomed sticker still hits
+  // at the centroid of its zoomed projection.
+  const cube = createSolvedCube();
+  const targets = buildHitTargets(cube, zoomed, 800, 600, null);
+  assert.ok(targets.length > 0, "zoomed camera still has hit targets");
+  const t = targets[0];
+  let cx = 0;
+  let cy = 0;
+  for (const p of t.polygon) {
+    cx += p.x;
+    cy += p.y;
+  }
+  cx /= t.polygon.length;
+  cy /= t.polygon.length;
+  const hit = hitTestSticker(cube, zoomed, 800, 600, cx, cy);
+  assert.ok(hit, "centroid of a zoomed sticker must hit");
+  assert.strictEqual(hit.cubie, t.cubie, "zoomed hit finds the right cubie");
+});
+
 test("shadeColor scales and clamps hex colors", () => {
   assert.strictEqual(shadeColor("#ffffff", 1), "rgb(255,255,255)");
   assert.strictEqual(shadeColor("#000000", 1), "rgb(0,0,0)");
