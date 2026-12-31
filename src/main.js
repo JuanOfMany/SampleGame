@@ -336,7 +336,16 @@
     }
 
     // Called the instant isSolved(cube) becomes true after a player move.
-    function onSolved() {
+    // `timerWasRunning` says whether the solve clock was running when the
+    // cube landed solved: only a timed solve gets the victory chord, the
+    // celebration and the summary popup.
+    function onSolved(timerWasRunning) {
+      if (!timerWasRunning) {
+        // Untimed solve (e.g. exploring after a reset): keep the HUD in sync
+        // but stay quiet.
+        updateHud();
+        return;
+      }
       if (app.audio && typeof app.audio.playSolve === "function") app.audio.playSolve();
       spawnCelebration();
       showSolvedModal();
@@ -401,16 +410,18 @@
       if (turn.kind === "scramble" && state.moveQueue.length === 0) {
         armTimer();
       }
-      // The solve timer stops the instant the cube is solved again.
+      // The solve timer stops the instant the cube is solved again. Capture
+      // whether it was running before stopping it: only a timed solve is
+      // celebrated.
       const solvedNow = app.cubeMath.isSolved(state.cube);
-      if (state.timer.running && solvedNow) {
+      const timerWasRunning = state.timer.running;
+      if (timerWasRunning && solvedNow) {
         stopTimer();
       }
       // Celebrate the unsolved -> solved transition (victory chord, solved
-      // summary). This fires for any player move that lands the cube solved,
-      // whether or not the timer was running.
+      // summary) — but only when the solve clock was running.
       if (solvedNow && !state.wasSolved) {
-        onSolved();
+        onSolved(timerWasRunning);
       }
       state.wasSolved = solvedNow;
       updateHud();

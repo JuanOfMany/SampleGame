@@ -2017,20 +2017,28 @@ test("audio: turn, scramble and solve sounds fire at the right moments", () => {
   fakeAudio._calls.length = 0;
   game.scramble();
   assert.ok(fakeAudio._calls.includes("scramble"), "scramble cascade played");
+  // Capture the scramble (activeTurn holds the first move, moveQueue the rest)
+  // so the inverse can be replayed as a timed solve below.
+  const scrambleMoves = [
+    game.state.activeTurn.move,
+    ...game.state.moveQueue.map((q) => q.move),
+  ];
   rafAt(win, 400);
   for (let t = 420; t <= 5000; t += 20) rafAt(win, t);
+  assert.strictEqual(game.state.timer.armed, true, "timer armed after scramble");
 
-  // Solving the cube plays the victory chord. Start from the solved state
-  // (reset), make one move, then undo it — the solve detection fires.
-  game.reset();
-  rafAt(win, 5100);
+  // Solving the cube plays the victory chord — but only for a timed solve.
+  // Replay the inverse scramble as forward moves: the first one starts the
+  // clock and the last one lands the cube solved while it runs.
   fakeAudio._calls.length = 0;
-  game.queueMove("R", "forward");
-  rafAt(win, 5200);
-  rafAt(win, 5400);
-  game.undo();
-  rafAt(win, 5500);
-  rafAt(win, 5700);
+  const inverseMoves = cubeMath.invertAlgorithm(scrambleMoves.join(" ")).split(" ");
+  for (const move of inverseMoves) game.queueMove(move, "forward");
+  let guard = 0;
+  while ((game.state.activeTurn || game.state.moveQueue.length > 0) && guard < 500) {
+    guard++;
+    rafAt(win, 5000 + guard * 20);
+  }
+  assert.strictEqual(isSolved(game.state.cube), true, "solved by inverse scramble");
   assert.ok(fakeAudio._calls.includes("solve"), "solve chord played");
 });
 
@@ -2166,6 +2174,27 @@ test("help popover toggles open and closed", () => {
 // ---------------------------------------------------------------------------
 // Milestone 5: solve modal, best time and the end-to-end solve flow.
 // ---------------------------------------------------------------------------
+
+test("solved popup, celebration and sound only fire when the timer was running", () => {
+  const win = makeFakeWindowWithRaf();
+  const { game, hud, audio: fakeAudio } = makeGame(win);
+
+  // No scramble: the timer never arms or runs, so landing back on solved is
+  // not a timed solve and must not celebrate.
+  game.queueMove("R", "forward");
+  rafAt(win, 0);
+  rafAt(win, 200);
+  assert.strictEqual(isSolved(game.state.cube), false, "R applied");
+  game.undo();
+  rafAt(win, 400);
+  rafAt(win, 600);
+  assert.strictEqual(isSolved(game.state.cube), true, "undo restored the solved cube");
+  assert.strictEqual(game.state.timer.running, false, "timer never ran");
+  assert.ok(!fakeAudio._calls.includes("solve"), "no solve chord without a timed run");
+  assert.strictEqual(hud["solve-modal"].hidden, true, "no solved modal without a timed run");
+  assert.strictEqual(game.state.particles.length, 0, "no celebration particles");
+  assert.strictEqual(game.state.pulse, null, "no celebration pulse");
+});
 
 test("solve modal: shows stats after a timed solve and hides on the next move", () => {
   const win = makeFakeWindowWithRaf();
