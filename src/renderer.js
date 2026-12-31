@@ -189,22 +189,29 @@
       slabs.get(cubie.pos[slabAxis]).push(cubie);
     }
 
-    // Order slabs farthest to nearest: the slab centre is `k` units along the
-    // axis, so its camera-space z is k * camDir[axis]; smaller z = farther.
+    // Order slabs farthest to nearest by distance from the camera position:
+    // the slab plane sits `k` units along the axis, so its distance from the
+    // camera along that axis is |k - camPos[axis]|; larger = farther. (The
+    // old k * camDir[axis] proxy only agrees while the camera is far away.)
     const slabOrder = [-1, 0, 1].sort(
-      (a, b) => a * camDir[slabAxis] - b * camDir[slabAxis]
+      (a, b) =>
+        Math.abs(b - camPos[slabAxis]) - Math.abs(a - camPos[slabAxis])
     );
 
     const isTurning = (cubie) => rot && cubie.pos[rot.axis] === rot.layer;
     // Effective (rotated) position of a cubie, used for depth sorting.
     const effPos = (cubie) =>
       isTurning(cubie) ? rotateAroundAxis(cubie.pos, rot.axis, rot.angle) : cubie.pos;
+    // Euclidean distance from a world point to the camera position.
+    const distToCam = (p) =>
+      Math.hypot(p.x - camPos.x, p.y - camPos.y, p.z - camPos.z);
 
     const faces = [];
     for (const k of slabOrder) {
       const cubies = slabs.get(k);
-      // Farthest cubie first inside the slab.
-      cubies.sort((a, b) => depthOf(effPos(a), camera) - depthOf(effPos(b), camera));
+      // Farthest cubie first inside the slab, by Euclidean distance from the
+      // camera position to the cubie's (possibly rotated) centre.
+      cubies.sort((a, b) => distToCam(effPos(b)) - distToCam(effPos(a)));
       for (const cubie of cubies) {
         const turning = isTurning(cubie);
         for (const normal of NORMALS) {

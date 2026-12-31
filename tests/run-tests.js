@@ -474,12 +474,20 @@ test("buildFaces cubies within a slab are farthest to nearest", () => {
   for (const a of ["x", "y", "z"]) {
     if (Math.abs(camDir[a]) > Math.abs(camDir[slabAxis])) slabAxis = a;
   }
+  // The camera sits at distance * camDir in world space.
+  const camPos = {
+    x: camDir.x * cam.distance,
+    y: camDir.y * cam.distance,
+    z: camDir.z * cam.distance,
+  };
+  const distToCam = (p) =>
+    Math.hypot(p.x - camPos.x, p.y - camPos.y, p.z - camPos.z);
   const faces = buildFaces(cube, cam);
   // Within each slab, the first appearance of each cubie must have
-  // non-decreasing camera-space depth (farther cubies have smaller z).
+  // non-increasing distance to the camera position (farthest cubie first).
   let currentSlab = null;
   let lastCubie = null;
-  let lastDepth = -Infinity;
+  let lastDist = Infinity;
   for (const f of faces) {
     if (f.kind !== "face") continue;
     const k = f.cubie.pos[slabAxis];
@@ -487,17 +495,44 @@ test("buildFaces cubies within a slab are farthest to nearest", () => {
     if (k !== currentSlab) {
       currentSlab = k;
       lastCubie = null;
-      lastDepth = -Infinity;
+      lastDist = Infinity;
     }
     if (key === lastCubie) continue; // already checked this cubie
     lastCubie = key;
-    const d = depthOf(f.cubie.pos, cam);
+    const d = distToCam(f.cubie.pos);
     assert.ok(
-      d >= lastDepth,
-      "cubies within a slab must be drawn farthest to nearest"
+      d <= lastDist + 1e-9,
+      "cubies within a slab must be drawn farthest to nearest by distance to the camera"
     );
-    lastDepth = d;
+    lastDist = d;
   }
+});
+
+test("buildFaces orders slabs by distance from the camera position", () => {
+  const cube = createSolvedCube();
+  // A close camera: the slab plane closest to the camera along the axis is
+  // not simply the one with the largest k * camDir[axis], so the order must
+  // come from |k - camPos[axis]| instead.
+  const cam = buildCamera({ distance: 0.6 });
+  const camDir = cameraDirection(cam);
+  let slabAxis = "x";
+  for (const a of ["x", "y", "z"]) {
+    if (Math.abs(camDir[a]) > Math.abs(camDir[slabAxis])) slabAxis = a;
+  }
+  assert.strictEqual(slabAxis, "z", "default angles look mostly along Z");
+  const faces = buildFaces(cube, cam);
+  const seen = [];
+  for (const f of faces) {
+    const k = f.cubie.pos[slabAxis];
+    if (seen[seen.length - 1] !== k) seen.push(k);
+  }
+  // camPos.z = 0.6 * camDir.z ~= 0.43, so |k - camPos.z| is 1.43 (k=-1),
+  // 0.57 (k=1) and 0.43 (k=0): farthest slab first.
+  assert.deepStrictEqual(
+    seen,
+    [-1, 1, 0],
+    "slabs must order by |k - camPos[axis]|, farthest first"
+  );
 });
 
 test("buildFaces returns one dark face per camera-facing cubie normal", () => {
